@@ -57,6 +57,20 @@ final class WidgetConfigTests: XCTestCase {
         XCTAssertEqual(customTiny.baseDimensions, CGSize(width: 120, height: 1200))
     }
 
+    @MainActor
+    func testLightboxCardSizeFillsScreenHeightWhilePreservingAspectRatio() {
+        let screen = CGSize(width: 1512, height: 944)
+        // Portrait 3:4 photo fills available screen height (944 - 24 = 920)
+        let portrait = LightboxPreviewController.computeCardSize(aspectRatio: 0.75, containerSize: screen)
+        XCTAssertEqual(portrait.height, 920)
+        XCTAssertEqual(portrait.width, 690)
+
+        // Ultra-wide 21:9 photo clamps cleanly to screen width (1512 - 36 = 1476)
+        let ultraWide = LightboxPreviewController.computeCardSize(aspectRatio: 21.0 / 9.0, containerSize: screen)
+        XCTAssertEqual(ultraWide.width, 1476)
+        XCTAssertLessThan(ultraWide.height, 920)
+    }
+
     func testSettingsCodableRoundTrip() throws {
         let w = WidgetConfig(
             name: "Milo",

@@ -38,6 +38,7 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
 
     private var activePlayer: AVQueuePlayer?
     private var activeLooper: AVPlayerLooper?
+    private var lightbox: LightboxPreviewController?
     private var occlusionObserver: NSObjectProtocol?
     private var screenChangeObserver: NSObjectProtocol?
 
@@ -167,6 +168,9 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
 
     public func handlePowerOrDesktopStateChange() {
         widgetView.setDesktopActive(PowerMonitor.shared.isDesktopActive)
+        if PowerMonitor.shared.isSuspended {
+            lightbox?.dismiss(animated: false)
+        }
         if PowerMonitor.shared.isSuspended || !canPlayHoverVideoUnderCurrentPowerPolicy() {
             stopHoverPlayback(animated: false)
         }
@@ -236,6 +240,8 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
     public func tearDown() {
         removeWindowObservers()
         invalidateRotationTimer()
+        lightbox?.dismiss(animated: false)
+        lightbox = nil
         stopHoverPlayback(animated: false)
         mediaReloadTask?.cancel()
         imageLoadTask?.cancel()
@@ -654,6 +660,43 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
         config.position = WidgetPosition(x: frame.origin.x, y: frame.origin.y)
         delegate?.widgetController(self, didUpdateConfig: config)
         showCurrentItem(transition: .instant, slideDirection: nil)
+    }
+
+    public func widgetViewDidClickMedia(_ view: DesktopWidgetView) {
+        if let existing = lightbox, existing.isPresented {
+            existing.dismiss(animated: true)
+            return
+        }
+        guard let item = currentItem else { return }
+
+        // Pause desktop widget hover video while full-height preview is open (single decoder at a time)
+        stopHoverPlayback(animated: false)
+        invalidateRotationTimer()
+
+        let preview = LightboxPreviewController()
+        preview.onRequestNext = { [weak self] in
+            guard let self, self.itemCount > 1 else { return (nil, false) }
+            self.advancePhoto(viaSwipe: true)
+            return (self.currentItem, true)
+        }
+        preview.onRequestPrevious = { [weak self] in
+            guard let self, self.itemCount > 1 else { return (nil, false) }
+            self.previousPhoto(viaSwipe: true)
+            return (self.currentItem, true)
+        }
+        preview.onDismiss = { [weak self] in
+            guard let self else { return }
+            self.lightbox = nil
+            self.rescheduleRotationTimer()
+        }
+
+        self.lightbox = preview
+        preview.present(
+            item: item,
+            placeholderImage: widgetView.currentDisplayedImage,
+            config: config,
+            on: window.screen ?? NSScreen.main
+        )
     }
 
     public func widgetViewDidClickPlaceholder(_ view: DesktopWidgetView) {

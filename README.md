@@ -40,7 +40,8 @@ Widgets sit directly on the Desktop behind normal windows, stay across Spaces wi
 - **Live Photo looping on hover**: displays a crisp downsampled still image at rest, then plays the paired Live Photo video in a seamless hardware-decoded loop for as long as the cursor stays over the widget.
 - **Optional videos**: opt in per widget to include videos in rotation. Videos display their first-frame thumbnail at rest and play on hover (looping or once, muted by default with optional audio).
 - **Two-finger trackpad swipe on hover**: swipe left or right with two fingers while hovering over a widget to change photos immediately with a slide transition. Includes optional direction inversion and hideable hover arrows (toggleable in Settings or right-click menu).
-- **Flexible photo rotation**: interactive slider and menu covering Manual only, 10s, 30s, 1m, 5m, 15m, 30m, 1h, 3h, 6h, 12h, 24h, or a custom interval in minutes. Supports non-repeating Fisher-Yates shuffle, newest first, oldest first, or album order.
+- **Full-height click preview**: single-click any widget to open a full-height lightbox preview of the photo, Live Photo (looping), or video. Click again, click outside, or press Escape to dismiss immediately and release all preview memory.
+- **Flexible photo rotation**: interactive slider and menu (plus right-click widget menu) covering Manual only, 10s, 30s, 1m, 5m, 15m, 30m, 1h, 3h, 6h, 12h, 24h, or a custom interval in minutes. Supports non-repeating Fisher-Yates shuffle, newest first, oldest first, or album order.
 - **Desktop integration**: native right-click context menu on every widget (instant resize, next/previous, lock position, edit, open in Photos or Finder), optional macOS-style monochrome or subtle dimming when inactive, Launch at Login (`SMAppService`), and full English / French interface.
 
 ### Battery and Resource Efficiency
@@ -128,7 +129,8 @@ Les widgets restent poses directement sur le bureau derriere vos fenetres habitu
 - **Live Photos en boucle au survol** : affiche une miniature nette au repos, puis lance la video Live Photo en boucle fluide (decodage materiel) tant que le curseur reste sur le widget.
 - **Videos en option** : choisissez par widget d'inclure ou non les videos. Au repos, seule la premiere image miniature est affichee ; au survol, la video se declenche (en boucle ou une fois, muette par defaut avec option audio).
 - **Balayage 2 doigts au survol** : balayez a gauche ou a droite avec deux doigts sur le trackpad en survolant un widget pour changer de photo instantanement. Sens inversable et fleches de navigation masquables (dans les Reglages ou par clic droit sur le widget).
-- **Frequence de changement reglable** : curseur interactif et menu (Manuel uniquement, 10 s, 30 s, 1 min, 5 min, 15 min, 30 min, 1 h, 3 h, 6 h, 12 h, 24 h ou intervalle personnalise en minutes). Ordre aleatoire sans repetition, plus recentes, plus anciennes ou ordre de l'album.
+- **Apercu plein ecran en hauteur au clic** : un simple clic sur le widget ouvre un apercu de la photo, Live Photo (en boucle) ou video sur toute la hauteur disponible de l'ecran. Cliquez a nouveau, cliquez a l'exterieur ou appuyez sur Echap pour fermer et liberer immediatement la memoire.
+- **Frequence de changement reglable** : curseur interactif, menu des Reglages et clic droit sur le widget (Manuel uniquement, 10 s, 30 s, 1 min, 5 min, 15 min, 30 min, 1 h, 3 h, 6 h, 12 h, 24 h ou intervalle personnalise en minutes). Ordre aleatoire sans repetition, plus recentes, plus anciennes ou ordre de l'album.
 - **Integration bureau macOS** : menu contextuel au clic droit sur chaque widget (changement de taille immediat, precedente/suivante, verrouiller la position, modifier, ouvrir dans Photos ou Finder), mode monochrome ou attenuation optionnelle quand le bureau est inactif, lancement a l'ouverture de session (`SMAppService`), interface complete en francais et en anglais.
 
 ### Efficacite energetique et ressources

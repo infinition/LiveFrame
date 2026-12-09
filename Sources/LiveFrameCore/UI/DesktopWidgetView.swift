@@ -19,6 +19,7 @@ public protocol DesktopWidgetViewDelegate: AnyObject {
     func widgetViewDidRequestPrevious(_ view: DesktopWidgetView)
     func widgetView(_ view: DesktopWidgetView, didFinishDragTo origin: NSPoint)
     func widgetView(_ view: DesktopWidgetView, didFinishResizeTo frame: NSRect)
+    func widgetViewDidClickMedia(_ view: DesktopWidgetView)
     func widgetViewDidClickPlaceholder(_ view: DesktopWidgetView)
     func widgetViewBuildContextMenu(_ view: DesktopWidgetView) -> NSMenu
 }
@@ -390,6 +391,10 @@ public final class DesktopWidgetView: NSView {
             clearImage()
         }
         updateOverlaysVisibility(animated: false)
+    }
+
+    public var currentDisplayedImage: CGImage? {
+        imageLayer.contents as! CGImage?
     }
 
     public func clearImage() {
@@ -855,6 +860,8 @@ public final class DesktopWidgetView: NSView {
             delegate?.widgetView(self, didFinishDragTo: finalOrigin)
         } else if placeholderState != .none {
             delegate?.widgetViewDidClickPlaceholder(self)
+        } else if currentItem != nil {
+            delegate?.widgetViewDidClickMedia(self)
         }
     }
 
