@@ -32,6 +32,9 @@ Widgets sit directly on the Desktop behind normal windows, stay across Spaces wi
 
 <p align="center"><i>Per-widget configuration: native macOS sizes, Apple Photos album picker, hover playback, two-finger swipe navigation, and custom rotation schedules.</i></p>
 
+<img width="1189" height="1091" alt="image" src="https://github.com/user-attachments/assets/f7bbb2a7-7ce2-4d9a-9a15-7668d523230f" />
+
+
 ### Features
 
 - **Exact macOS widget sizes, adaptive aspect ratio, and free resize**: Small (`170 x 170` pt), Medium (`364 x 170` pt), Large (`364 x 376` pt), Extra Large (`752 x 376` pt), plus a **Custom (Resizable)** mode (drag any edge or corner directly on the desktop) and an **Adapt frame to photo aspect ratio** option that morphs the frame between portrait and landscape shots without cropping.
