@@ -234,6 +234,8 @@ private struct WidgetEditorView: View {
                         Text(l10n.t("size.custom_hint"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                        Toggle(l10n.t("size.show_resize_grip"), isOn: binding(\.showResizeGrip))
+                            .font(.callout)
                     }
                     .padding(10)
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.secondary.opacity(0.06)))
@@ -393,9 +395,47 @@ private struct WidgetEditorView: View {
                 }
 
                 let count = coordinator.itemCount(for: widget.id)
-                Text(l10n.plural("count.items", count: count))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 12) {
+                    Text(l10n.plural("count.items", count: count))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    if !widget.hiddenItemIDs.isEmpty {
+                        let hiddenCount = widget.hiddenItemIDs.count
+                        let hiddenText = hiddenCount == 1
+                            ? l10n.t("settings.source.hidden_count.one")
+                            : l10n.t("settings.source.hidden_count.other", ["count": l10n.formatInteger(hiddenCount)])
+                        Text(hiddenText)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                        Button(l10n.t("settings.source.restore_hidden")) {
+                            var updated = widget
+                            updated.hiddenItemIDs = []
+                            coordinator.updateWidget(updated)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                }
+
+                if widget.pinnedItemID != nil {
+                    HStack(spacing: 8) {
+                        Image(systemName: "pin.fill")
+                            .foregroundStyle(.yellow)
+                        Text(l10n.t("settings.source.pinned_banner"))
+                            .font(.callout)
+                        Spacer()
+                        Button(l10n.t("settings.source.unpin")) {
+                            var updated = widget
+                            updated.pinnedItemID = nil
+                            coordinator.updateWidget(updated)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.yellow.opacity(0.10)))
+                }
             }
         }
     }
@@ -640,10 +680,76 @@ private struct WidgetEditorView: View {
 
                 Divider()
 
+                HStack {
+                    Text(l10n.t("settings.appearance.display_scope"))
+                    Spacer()
+                    Picker("", selection: binding(\.displayScope)) {
+                        ForEach(DisplayScope.allCases) { scope in
+                            Text(l10n.t(scope.localizationKey)).tag(scope)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 245)
+                }
+
+                if widget.displayScope == .singleDisplay {
+                    let connected = DesktopWidgetWindow.connectedDisplays()
+                    HStack {
+                        Text(l10n.t("settings.appearance.display"))
+                        Spacer()
+                        Picker("", selection: displaySelectionBinding) {
+                            Text(l10n.t("settings.appearance.display_auto")).tag(UInt32(0))
+                            ForEach(connected, id: \.id) { entry in
+                                Text(entry.name).tag(entry.id)
+                            }
+                            if let assignedID = widget.displayID,
+                               !connected.contains(where: { $0.id == assignedID }) {
+                                Text(l10n.t("settings.appearance.display_disconnected", ["id": "\(assignedID)"]))
+                                    .tag(assignedID)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 245)
+                    }
+                    .padding(.leading, 18)
+
+                    if widget.displayID != nil {
+                        Toggle(l10n.t("settings.appearance.hide_when_disconnected"), isOn: binding(\.hideWhenDisplayDisconnected))
+                            .padding(.leading, 18)
+                    }
+                }
+
+                HStack {
+                    Text(l10n.t("settings.appearance.space_behavior"))
+                    Spacer()
+                    Picker("", selection: binding(\.spaceBehavior)) {
+                        ForEach(SpaceBehavior.allCases) { behavior in
+                            Text(l10n.t(behavior.localizationKey)).tag(behavior)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 245)
+                }
+
+                Divider()
+
                 Toggle(l10n.t("settings.appearance.lock_position"), isOn: binding(\.isPositionLocked))
                 Toggle(l10n.t("settings.appearance.snap_grid"), isOn: binding(\.snapToGrid))
             }
         }
+    }
+
+    private var displaySelectionBinding: Binding<UInt32> {
+        Binding(
+            get: {
+                coordinator.settings.widgets.first(where: { $0.id == widget.id })?.displayID ?? 0
+            },
+            set: { newID in
+                guard var updated = coordinator.settings.widgets.first(where: { $0.id == widget.id }) else { return }
+                updated.displayID = (newID == 0) ? nil : newID
+                coordinator.updateWidget(updated)
+            }
+        )
     }
 
     private var actionsSection: some View {

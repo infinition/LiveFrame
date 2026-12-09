@@ -57,6 +57,8 @@ public final class DesktopWidgetView: NSView {
 
     // Subtle bottom-right corner resize grip (shown on hover when in Custom resizable mode)
     private let resizeGripView = NSImageView()
+    // Subtle top-right pin badge (shown on hover when current photo is pinned)
+    private let pinBadgeView = NSImageView()
 
     // CoreAnimation layers
     private let cardLayer = CALayer()
@@ -224,6 +226,18 @@ public final class DesktopWidgetView: NSView {
         resizeGripView.isHidden = true
         addSubview(resizeGripView)
 
+        // Subtle top-right pin badge when current photo is pinned
+        pinBadgeView.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold))
+        pinBadgeView.contentTintColor = NSColor.systemYellow
+        pinBadgeView.wantsLayer = true
+        pinBadgeView.layer?.cornerRadius = 10
+        pinBadgeView.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.48).cgColor
+        pinBadgeView.translatesAutoresizingMaskIntoConstraints = false
+        pinBadgeView.alphaValue = 0
+        pinBadgeView.isHidden = true
+        addSubview(pinBadgeView)
+
         NSLayoutConstraint.activate([
             prevButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             prevButton.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -238,7 +252,12 @@ public final class DesktopWidgetView: NSView {
             resizeGripView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
             resizeGripView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
             resizeGripView.widthAnchor.constraint(equalToConstant: 20),
-            resizeGripView.heightAnchor.constraint(equalToConstant: 20)
+            resizeGripView.heightAnchor.constraint(equalToConstant: 20),
+
+            pinBadgeView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            pinBadgeView.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            pinBadgeView.widthAnchor.constraint(equalToConstant: 20),
+            pinBadgeView.heightAnchor.constraint(equalToConstant: 20)
         ])
 
         // Placeholder overlay (when empty or waiting for Photos authorization)
@@ -589,9 +608,10 @@ public final class DesktopWidgetView: NSView {
             }
         }
 
-        // Hover arrows & manual resize grip
+        // Hover arrows, manual resize grip & pin indicator
         let showArrows = hasMedia && hasMultipleItems && config.showHoverArrows && isHovered
-        let showResizeGrip = (config.size == .custom) && !config.isPositionLocked && isHovered
+        let showResizeGrip = (config.size == .custom) && !config.isPositionLocked && config.showResizeGrip && isHovered
+        let showPinBadge = hasMedia && (config.pinnedItemID != nil && config.pinnedItemID == currentItem?.id) && isHovered
 
         // Highlight badge subtly while actively playing Live Photo / video
         badgeIcon.contentTintColor = isVideoPlaying ? NSColor.systemYellow : NSColor.white
@@ -611,6 +631,9 @@ public final class DesktopWidgetView: NSView {
 
             self.resizeGripView.isHidden = !showResizeGrip && self.resizeGripView.alphaValue == 0
             self.resizeGripView.alphaValue = showResizeGrip ? 0.88 : 0.0
+
+            self.pinBadgeView.isHidden = !showPinBadge && self.pinBadgeView.alphaValue == 0
+            self.pinBadgeView.alphaValue = showPinBadge ? 0.92 : 0.0
         }
 
         if animated {
@@ -622,6 +645,9 @@ public final class DesktopWidgetView: NSView {
             }
             if showResizeGrip {
                 resizeGripView.isHidden = false
+            }
+            if showPinBadge {
+                pinBadgeView.isHidden = false
             }
             NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.18
@@ -638,6 +664,9 @@ public final class DesktopWidgetView: NSView {
                     if !showResizeGrip {
                         self.resizeGripView.isHidden = true
                     }
+                    if !showPinBadge {
+                        self.pinBadgeView.isHidden = true
+                    }
                 }
             })
         } else {
@@ -651,6 +680,8 @@ public final class DesktopWidgetView: NSView {
             nextButton.alphaValue = showArrows ? 0.92 : 0.0
             resizeGripView.isHidden = !showResizeGrip
             resizeGripView.alphaValue = showResizeGrip ? 0.88 : 0.0
+            pinBadgeView.isHidden = !showPinBadge
+            pinBadgeView.alphaValue = showPinBadge ? 0.92 : 0.0
         }
     }
 

@@ -38,6 +38,25 @@ public final class DesktopWidgetWindow: NSPanel {
     public override var canBecomeKey: Bool { false }
     public override var canBecomeMain: Bool { false }
 
+    public func applySpaceBehavior(_ behavior: SpaceBehavior) {
+        switch behavior {
+        case .allSpaces:
+            self.collectionBehavior = [
+                .canJoinAllSpaces,
+                .stationary,
+                .ignoresCycle,
+                .fullScreenAuxiliary
+            ]
+        case .assignedSpaceOnly:
+            // Omitting .canJoinAllSpaces pins the widget strictly to its current virtual desktop (Space)
+            self.collectionBehavior = [
+                .stationary,
+                .ignoresCycle,
+                .fullScreenAuxiliary
+            ]
+        }
+    }
+
     /// Computes a resized frame whose bottom edge (`minY`) and chosen bottom corner (`minX` or `maxX`)
     /// remain fixed across portrait/landscape photo transitions.
     public static func anchoredFrame(
@@ -142,5 +161,37 @@ public final class DesktopWidgetWindow: NSPanel {
         let x = visible.maxX - dims.width - 28.0 - offset
         let y = visible.maxY - dims.height - 28.0 - offset
         return clampOrigin(NSPoint(x: x, y: y), size: dims, screen: screen)
+    }
+
+    // MARK: - Multi-Monitor Display Identity Helpers
+
+    public static func displayID(for screen: NSScreen) -> UInt32? {
+        guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+            return nil
+        }
+        return num.uint32Value
+    }
+
+    public static func screen(forDisplayID id: UInt32?) -> NSScreen? {
+        guard let id else { return nil }
+        return NSScreen.screens.first { displayID(for: $0) == id }
+    }
+
+    public static func connectedDisplays() -> [(id: UInt32, name: String, screen: NSScreen)] {
+        NSScreen.screens.compactMap { scr in
+            guard let id = displayID(for: scr) else { return nil }
+            return (id: id, name: scr.localizedName, screen: scr)
+        }
+    }
+
+    public static func relativeOrigin(of origin: NSPoint, on screen: NSScreen) -> WidgetPosition {
+        let vis = screen.visibleFrame
+        return WidgetPosition(x: Double(origin.x - vis.origin.x), y: Double(origin.y - vis.origin.y))
+    }
+
+    public static func absoluteOrigin(from relative: WidgetPosition, on screen: NSScreen, size: NSSize) -> NSPoint {
+        let vis = screen.visibleFrame
+        let raw = NSPoint(x: vis.origin.x + CGFloat(relative.x), y: vis.origin.y + CGFloat(relative.y))
+        return clampOrigin(raw, size: size, screen: screen)
     }
 }

@@ -230,6 +230,31 @@ public final class PhotoLibraryService: NSObject, @unchecked Sendable, PHPhotoLi
         }
     }
 
+    public func fetchSingleItem(assetID: String) -> MediaItem? {
+        guard currentAuthState().canReadPhotos else { return nil }
+        let fetchOpts = PHFetchOptions()
+        fetchOpts.wantsIncrementalChangeDetails = false
+        let result = PHAsset.fetchAssets(withLocalIdentifiers: [assetID], options: fetchOpts)
+        guard let asset = result.firstObject else { return nil }
+        let kind: MediaKind
+        if asset.mediaType == .video {
+            kind = .video
+        } else if asset.mediaSubtypes.contains(.photoLive) {
+            kind = .livePhoto
+        } else {
+            kind = .photo
+        }
+        return MediaItem(
+            id: asset.localIdentifier,
+            kind: kind,
+            creationDate: asset.creationDate,
+            duration: asset.duration,
+            pixelWidth: asset.pixelWidth,
+            pixelHeight: asset.pixelHeight,
+            sourceType: .photosAlbum
+        )
+    }
+
     // MARK: - Thumbnail Decoding (Exact Target Size)
 
     public func requestThumbnail(

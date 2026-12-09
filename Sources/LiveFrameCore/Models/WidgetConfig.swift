@@ -196,6 +196,34 @@ public enum OverlayVisibility: String, Codable, CaseIterable, Sendable, Identifi
     }
 }
 
+public enum DisplayScope: String, Codable, CaseIterable, Sendable, Identifiable {
+    case singleDisplay
+    case allDisplays
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        switch self {
+        case .singleDisplay: return "display_scope.single"
+        case .allDisplays: return "display_scope.all"
+        }
+    }
+}
+
+public enum SpaceBehavior: String, Codable, CaseIterable, Sendable, Identifiable {
+    case allSpaces
+    case assignedSpaceOnly
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        switch self {
+        case .allSpaces: return "space.all"
+        case .assignedSpaceOnly: return "space.assigned_only"
+        }
+    }
+}
+
 public enum AdaptiveAnchorCorner: String, Codable, CaseIterable, Sendable, Identifiable {
     case bottomLeft
     case bottomRight
@@ -233,7 +261,17 @@ public struct WidgetConfig: Codable, Equatable, Identifiable, Sendable {
     public var customHeight: Double
     public var adaptToImageAspectRatio: Bool
     public var adaptiveAnchorCorner: AdaptiveAnchorCorner
+    public var showResizeGrip: Bool
     public var position: WidgetPosition?
+    public var displayScope: DisplayScope
+    public var displayID: UInt32?
+    public var relativePosition: WidgetPosition?
+    public var hideWhenDisplayDisconnected: Bool
+    public var spaceBehavior: SpaceBehavior
+
+    // Pin & per-widget local hide list
+    public var pinnedItemID: String?
+    public var hiddenItemIDs: [String]
 
     // Media source
     public var sourceType: MediaSourceType
@@ -279,7 +317,15 @@ public struct WidgetConfig: Codable, Equatable, Identifiable, Sendable {
         customHeight: Double = 320,
         adaptToImageAspectRatio: Bool = false,
         adaptiveAnchorCorner: AdaptiveAnchorCorner = .bottomRight,
+        showResizeGrip: Bool = true,
         position: WidgetPosition? = nil,
+        displayScope: DisplayScope = .singleDisplay,
+        displayID: UInt32? = nil,
+        relativePosition: WidgetPosition? = nil,
+        hideWhenDisplayDisconnected: Bool = false,
+        spaceBehavior: SpaceBehavior = .allSpaces,
+        pinnedItemID: String? = nil,
+        hiddenItemIDs: [String] = [],
         sourceType: MediaSourceType = .photosAlbum,
         albumIdentifier: String? = nil,
         albumTitle: String? = nil,
@@ -312,7 +358,15 @@ public struct WidgetConfig: Codable, Equatable, Identifiable, Sendable {
         self.customHeight = customHeight
         self.adaptToImageAspectRatio = adaptToImageAspectRatio
         self.adaptiveAnchorCorner = adaptiveAnchorCorner
+        self.showResizeGrip = showResizeGrip
         self.position = position
+        self.displayScope = displayScope
+        self.displayID = displayID
+        self.relativePosition = relativePosition
+        self.hideWhenDisplayDisconnected = hideWhenDisplayDisconnected
+        self.spaceBehavior = spaceBehavior
+        self.pinnedItemID = pinnedItemID
+        self.hiddenItemIDs = hiddenItemIDs
         self.sourceType = sourceType
         self.albumIdentifier = albumIdentifier
         self.albumTitle = albumTitle
@@ -348,7 +402,15 @@ public struct WidgetConfig: Codable, Equatable, Identifiable, Sendable {
         customHeight = try c.decodeIfPresent(Double.self, forKey: .customHeight) ?? 320
         adaptToImageAspectRatio = try c.decodeIfPresent(Bool.self, forKey: .adaptToImageAspectRatio) ?? false
         adaptiveAnchorCorner = try c.decodeIfPresent(AdaptiveAnchorCorner.self, forKey: .adaptiveAnchorCorner) ?? .bottomRight
+        showResizeGrip = try c.decodeIfPresent(Bool.self, forKey: .showResizeGrip) ?? true
         position = try c.decodeIfPresent(WidgetPosition.self, forKey: .position)
+        displayScope = try c.decodeIfPresent(DisplayScope.self, forKey: .displayScope) ?? .singleDisplay
+        displayID = try c.decodeIfPresent(UInt32.self, forKey: .displayID)
+        relativePosition = try c.decodeIfPresent(WidgetPosition.self, forKey: .relativePosition)
+        hideWhenDisplayDisconnected = try c.decodeIfPresent(Bool.self, forKey: .hideWhenDisplayDisconnected) ?? false
+        spaceBehavior = try c.decodeIfPresent(SpaceBehavior.self, forKey: .spaceBehavior) ?? .allSpaces
+        pinnedItemID = try c.decodeIfPresent(String.self, forKey: .pinnedItemID)
+        hiddenItemIDs = try c.decodeIfPresent([String].self, forKey: .hiddenItemIDs) ?? []
         sourceType = try c.decode(MediaSourceType.self, forKey: .sourceType)
         albumIdentifier = try c.decodeIfPresent(String.self, forKey: .albumIdentifier)
         albumTitle = try c.decodeIfPresent(String.self, forKey: .albumTitle)

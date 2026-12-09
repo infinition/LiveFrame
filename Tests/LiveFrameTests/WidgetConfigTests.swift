@@ -106,6 +106,35 @@ final class WidgetConfigTests: XCTestCase {
         XCTAssertEqual(portraitBL.maxX, 1220)
     }
 
+    func testPinHideMultiMonitorAndResizeGripPersistence() throws {
+        let original = WidgetConfig(
+            name: "External Display",
+            size: .custom,
+            customWidth: 400,
+            customHeight: 300,
+            adaptToImageAspectRatio: true,
+            adaptiveAnchorCorner: .bottomLeft,
+            showResizeGrip: false,
+            displayScope: .allDisplays,
+            displayID: 42,
+            relativePosition: WidgetPosition(x: 120, y: 80),
+            hideWhenDisplayDisconnected: true,
+            spaceBehavior: .assignedSpaceOnly,
+            pinnedItemID: "ASSET-PINNED-1",
+            hiddenItemIDs: ["ASSET-HIDE-1", "ASSET-HIDE-2"]
+        )
+        let data = try JSONEncoder().encode(original)
+        let decoded = try JSONDecoder().decode(WidgetConfig.self, from: data)
+        XCTAssertEqual(decoded.showResizeGrip, false)
+        XCTAssertEqual(decoded.displayScope, .allDisplays)
+        XCTAssertEqual(decoded.displayID, 42)
+        XCTAssertEqual(decoded.relativePosition, WidgetPosition(x: 120, y: 80))
+        XCTAssertEqual(decoded.hideWhenDisplayDisconnected, true)
+        XCTAssertEqual(decoded.spaceBehavior, .assignedSpaceOnly)
+        XCTAssertEqual(decoded.pinnedItemID, "ASSET-PINNED-1")
+        XCTAssertEqual(decoded.hiddenItemIDs, ["ASSET-HIDE-1", "ASSET-HIDE-2"])
+    }
+
     func testSettingsCodableRoundTrip() throws {
         let w = WidgetConfig(
             name: "Milo",
