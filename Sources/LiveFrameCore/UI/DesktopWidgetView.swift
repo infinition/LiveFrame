@@ -19,6 +19,7 @@ public protocol DesktopWidgetViewDelegate: AnyObject {
     func widgetViewDidRequestPrevious(_ view: DesktopWidgetView)
     func widgetView(_ view: DesktopWidgetView, didFinishDragTo origin: NSPoint)
     func widgetView(_ view: DesktopWidgetView, didFinishResizeTo frame: NSRect)
+    func widgetView(_ view: DesktopWidgetView, didCommitZoom state: ZoomState)
     func widgetViewDidClickMedia(_ view: DesktopWidgetView)
     func widgetViewDidClickPlaceholder(_ view: DesktopWidgetView)
     func widgetViewBuildContextMenu(_ view: DesktopWidgetView) -> NSMenu
@@ -40,6 +41,8 @@ public final class DesktopWidgetView: NSView {
 
     private var swipeDetector = SwipeDetector()
     private var trackingArea: NSTrackingArea?
+    public private(set) var zoomState: ZoomState = .identity
+    private var panStartZoomOffset: CGPoint?
 
     private struct ResizeEdges: OptionSet {
         let rawValue: Int
@@ -335,13 +338,35 @@ public final class DesktopWidgetView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         cardLayer.frame = bounds
+        mediaContainerLayer.setAffineTransform(.identity)
         mediaContainerLayer.frame = cardLayer.bounds
         imageLayer.frame = mediaContainerLayer.bounds
         videoContainerLayer.frame = mediaContainerLayer.bounds
         activePlayerLayer?.frame = videoContainerLayer.bounds
+        zoomState = ZoomTransformMath.clamped(zoomState, viewSize: cardLayer.bounds.size)
+        mediaContainerLayer.setAffineTransform(ZoomTransformMath.affineTransform(for: zoomState))
         dimOverlayLayer.frame = cardLayer.bounds
         borderLayer.frame = bounds
         CATransaction.commit()
+    }
+
+    public func applyZoomState(_ newState: ZoomState, animated: Bool) {
+        let clamped = ZoomTransformMath.clamped(newState, viewSize: cardLayer.bounds.size)
+        self.zoomState = clamped
+        let transform = ZoomTransformMath.affineTransform(for: clamped)
+        CATransaction.begin()
+        CATransaction.setDisableActions(!animated)
+        if animated {
+            CATransaction.setAnimationDuration(0.20)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+        }
+        mediaContainerLayer.setAffineTransform(transform)
+        CATransaction.commit()
+    }
+
+    public func resetZoom(animated: Bool) {
+        guard zoomState != .identity else { return }
+        applyZoomState(.identity, animated: animated)
     }
 
     public override func updateTrackingAreas() {
@@ -430,10 +455,15 @@ public final class DesktopWidgetView: NSView {
         transition: TransitionStyle,
         slideDirection: SwipeDirection? = nil
     ) {
+        let isDifferentItem = (self.currentItem?.id != item.id)
         self.currentItem = item
         self.hasMultipleItems = hasMultipleItems
         self.placeholderState = .none
         self.placeholderOverlay.isHidden = true
+
+        if isDifferentItem {
+            resetZoom(animated: false)
+        }
 
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
 
@@ -794,17 +824,44 @@ public final class DesktopWidgetView: NSView {
         }
     }
 
+    public override func magnify(with event: NSEvent) {
+        guard currentItem != nil, placeholderState == .none else {
+            super.magnify(with: event)
+            return
+        }
+
+        let localPoint = convert(event.locationInWindow, from: nil)
+        let updated = ZoomTransformMath.applyMagnification(
+            current: zoomState,
+            magnification: event.magnification,
+            cursorInView: localPoint,
+            viewSize: cardLayer.bounds.size
+        )
+
+        if event.phase == .ended || event.phase == .cancelled {
+            if updated.scale < ZoomTransformMath.snapToIdentityThreshold {
+                applyZoomState(.identity, animated: true)
+                delegate?.widgetView(self, didCommitZoom: .identity)
+            } else {
+                applyZoomState(updated, animated: false)
+                delegate?.widgetView(self, didCommitZoom: updated)
+            }
+        } else {
+            applyZoomState(updated, animated: false)
+        }
+    }
+
     public override func mouseDown(with event: NSEvent) {
         dragStartMouseLocation = NSEvent.mouseLocation
         dragStartWindowFrame = window?.frame
+        panStartZoomOffset = zoomState.offset
         let local = convert(event.locationInWindow, from: nil)
         activeResizeEdges = hitTestResizeEdges(at: local)
         didDrag = false
     }
 
     public override func mouseDragged(with event: NSEvent) {
-        guard !config.isPositionLocked,
-              let startMouse = dragStartMouseLocation,
+        guard let startMouse = dragStartMouseLocation,
               let startFrame = dragStartWindowFrame,
               let win = window else {
             return
@@ -815,6 +872,21 @@ public final class DesktopWidgetView: NSView {
         if !didDrag && hypot(dx, dy) < 4.0 {
             return
         }
+
+        // When widget position is locked and zoomed in, dragging pans smoothly inside the zoomed photo.
+        if config.isPositionLocked {
+            guard zoomState.isZoomed, let startOffset = panStartZoomOffset else { return }
+            didDrag = true
+            let base = ZoomState(scale: zoomState.scale, offset: startOffset)
+            let panned = ZoomTransformMath.applyPan(
+                current: base,
+                delta: CGPoint(x: dx, y: dy),
+                viewSize: cardLayer.bounds.size
+            )
+            applyZoomState(panned, animated: false)
+            return
+        }
+
         didDrag = true
 
         if !activeResizeEdges.isEmpty {
@@ -859,11 +931,16 @@ public final class DesktopWidgetView: NSView {
         defer {
             dragStartMouseLocation = nil
             dragStartWindowFrame = nil
+            panStartZoomOffset = nil
             activeResizeEdges = []
             NSCursor.arrow.set()
         }
 
         if didDrag, let win = window {
+            if config.isPositionLocked && zoomState.isZoomed {
+                delegate?.widgetView(self, didCommitZoom: zoomState)
+                return
+            }
             if wasResizing {
                 var rounded = win.frame
                 rounded.size.width = rounded.size.width.rounded()

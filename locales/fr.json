@@ -41,6 +41,7 @@
   "context.show_arrows": "Afficher les flèches de navigation",
   "context.show_resize_grip": "Afficher l'icône d'agrandissement",
   "context.pin_photo": "Épingler cette photo",
+  "context.reset_zoom": "Réinitialiser le zoom (1:1)",
   "context.hide_photo": "Ne plus afficher cette photo",
   "context.edit_widget": "Modifier le widget...",
   "context.lock_position": "Verrouiller la position",

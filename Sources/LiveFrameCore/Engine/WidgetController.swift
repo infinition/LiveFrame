@@ -42,6 +42,7 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
     private var rotationTimer: Timer?
     private var hoverDwellTask: Task<Void, Never>?
     private var imageLoadTask: Task<Void, Never>?
+    private var zoomResLoadTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
     private var videoLoadTask: Task<Void, Never>?
     private var mediaReloadTask: Task<Void, Never>?
@@ -440,6 +441,7 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
         tearDownMirrors()
         mediaReloadTask?.cancel()
         imageLoadTask?.cancel()
+        zoomResLoadTask?.cancel()
         prefetchTask?.cancel()
         window.orderOut(nil)
         window.close()
@@ -575,8 +577,15 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
         guard itemCount > 1 || config.pinnedItemID != nil else { return }
         if config.pinnedItemID != nil {
             config.pinnedItemID = nil
+            config.pinnedZoomScale = nil
+            config.pinnedZoomOffsetX = nil
+            config.pinnedZoomOffsetY = nil
             pinnedItemCache = nil
             delegate?.widgetController(self, didUpdateConfig: config)
+        }
+        zoomResLoadTask?.cancel()
+        for v in allViews() {
+            v.resetZoom(animated: false)
         }
         stopHoverPlayback(animated: false)
         switch config.sourceType {
@@ -601,8 +610,15 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
         guard itemCount > 1 || config.pinnedItemID != nil else { return }
         if config.pinnedItemID != nil {
             config.pinnedItemID = nil
+            config.pinnedZoomScale = nil
+            config.pinnedZoomOffsetX = nil
+            config.pinnedZoomOffsetY = nil
             pinnedItemCache = nil
             delegate?.widgetController(self, didUpdateConfig: config)
+        }
+        zoomResLoadTask?.cancel()
+        for v in allViews() {
+            v.resetZoom(animated: false)
         }
         stopHoverPlayback(animated: false)
         switch config.sourceType {
@@ -652,6 +668,46 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
                 transition: transition,
                 slideDirection: slideDirection
             )
+        }
+        // Restore persisted zoom if this is the pinned photo
+        if let pinnedID = config.pinnedItemID,
+           pinnedID == item.id,
+           let savedScale = config.pinnedZoomScale,
+           savedScale > 1.01 {
+            let restored = ZoomState(
+                scale: CGFloat(savedScale),
+                offset: CGPoint(
+                    x: CGFloat(config.pinnedZoomOffsetX ?? 0),
+                    y: CGFloat(config.pinnedZoomOffsetY ?? 0)
+                )
+            )
+            for v in allViews() {
+                v.applyZoomState(restored, animated: false)
+            }
+            if restored.scale > 1.35 {
+                requestSharperImageForZoom(item: item, scale: restored.scale)
+            }
+        }
+    }
+
+    private func requestSharperImageForZoom(item: MediaItem, scale: CGFloat) {
+        zoomResLoadTask?.cancel()
+        let basePixels = targetPixelSize(for: item)
+        let multiplier = min(max(scale, 1.0), 3.0)
+        let sharpSize = CGSize(
+            width: min(basePixels.width * multiplier, 2400),
+            height: min(basePixels.height * multiplier, 2400)
+        )
+        let fillMode = config.fillMode
+        let hasMultiple = itemCount > 1
+
+        zoomResLoadTask = Task { [weak self] in
+            let sharpImg = await Self.loadImage(for: item, pixelSize: sharpSize, fillMode: fillMode)
+            guard !Task.isCancelled, let self, let sharpImg, self.currentItem?.id == item.id else { return }
+            guard self.widgetView.zoomState.isZoomed else { return }
+            for v in self.allViews() {
+                v.displayImage(sharpImg, item: item, hasMultipleItems: hasMultiple, transition: .instant, slideDirection: nil)
+            }
         }
     }
 
@@ -965,6 +1021,31 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
         showCurrentItem(transition: .instant, slideDirection: nil)
     }
 
+    public func widgetView(_ view: DesktopWidgetView, didCommitZoom state: ZoomState) {
+        for other in allViews() where other !== view {
+            other.applyZoomState(state, animated: false)
+        }
+        if let item = currentItem {
+            if state.scale > 1.35 {
+                requestSharperImageForZoom(item: item, scale: state.scale)
+            } else {
+                zoomResLoadTask?.cancel()
+            }
+            if config.pinnedItemID == item.id {
+                if state.isZoomed {
+                    config.pinnedZoomScale = Double(state.scale)
+                    config.pinnedZoomOffsetX = Double(state.offset.x)
+                    config.pinnedZoomOffsetY = Double(state.offset.y)
+                } else {
+                    config.pinnedZoomScale = nil
+                    config.pinnedZoomOffsetX = nil
+                    config.pinnedZoomOffsetY = nil
+                }
+                delegate?.widgetController(self, didUpdateConfig: config)
+            }
+        }
+    }
+
     public func widgetViewDidClickMedia(_ view: DesktopWidgetView) {
         if let existing = lightbox, existing.isPresented {
             existing.dismiss(animated: true)
@@ -978,14 +1059,18 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
 
         let preview = LightboxPreviewController()
         preview.onRequestNext = { [weak self] in
-            guard let self, self.itemCount > 1 else { return (nil, false) }
+            guard let self, self.itemCount > 1 else { return (nil, nil, false) }
             self.advancePhoto(viaSwipe: true)
-            return (self.currentItem, true)
+            let nextItem = self.currentItem
+            let cached = nextItem.flatMap { self.cachedImage(for: $0) }
+            return (nextItem, cached, true)
         }
         preview.onRequestPrevious = { [weak self] in
-            guard let self, self.itemCount > 1 else { return (nil, false) }
+            guard let self, self.itemCount > 1 else { return (nil, nil, false) }
             self.previousPhoto(viaSwipe: true)
-            return (self.currentItem, true)
+            let prevItem = self.currentItem
+            let cached = prevItem.flatMap { self.cachedImage(for: $0) }
+            return (prevItem, cached, true)
         }
         preview.onDismiss = { [weak self] in
             guard let self else { return }
@@ -1000,6 +1085,11 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
             config: config,
             on: view.window?.screen ?? window.screen ?? NSScreen.main
         )
+    }
+
+    private func cachedImage(for item: MediaItem) -> CGImage? {
+        let key = ThumbnailCache.makeKey(itemID: item.id, pixelSize: targetPixelSize(for: item))
+        return ThumbnailCache.shared.image(forKey: key)
     }
 
     public func widgetViewDidClickPlaceholder(_ view: DesktopWidgetView) {
@@ -1030,6 +1120,12 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
                 pinItem.target = self
                 pinItem.state = (config.pinnedItemID == current.id) ? .on : .off
                 menu.addItem(pinItem)
+
+                if widgetView.zoomState.isZoomed {
+                    let resetZoomItem = NSMenuItem(title: l10n.t("context.reset_zoom"), action: #selector(ctxResetZoom), keyEquivalent: "")
+                    resetZoomItem.target = self
+                    menu.addItem(resetZoomItem)
+                }
 
                 let hideItem = NSMenuItem(title: l10n.t("context.hide_photo"), action: #selector(ctxHideCurrentPhoto), keyEquivalent: "")
                 hideItem.target = self
@@ -1211,13 +1307,35 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
         var updated = config
         if updated.pinnedItemID == current.id {
             updated.pinnedItemID = nil
+            updated.pinnedZoomScale = nil
+            updated.pinnedZoomOffsetX = nil
+            updated.pinnedZoomOffsetY = nil
             pinnedItemCache = nil
         } else {
             updated.pinnedItemID = current.id
             pinnedItemCache = current
+            let z = widgetView.zoomState
+            if z.isZoomed {
+                updated.pinnedZoomScale = Double(z.scale)
+                updated.pinnedZoomOffsetX = Double(z.offset.x)
+                updated.pinnedZoomOffsetY = Double(z.offset.y)
+            }
         }
         updateConfig(updated)
         delegate?.widgetController(self, didUpdateConfig: config)
+    }
+
+    @objc private func ctxResetZoom() {
+        zoomResLoadTask?.cancel()
+        for v in allViews() {
+            v.resetZoom(animated: true)
+        }
+        if config.pinnedZoomScale != nil {
+            config.pinnedZoomScale = nil
+            config.pinnedZoomOffsetX = nil
+            config.pinnedZoomOffsetY = nil
+            delegate?.widgetController(self, didUpdateConfig: config)
+        }
     }
 
     @objc private func ctxHideCurrentPhoto() {

@@ -271,6 +271,9 @@ public struct WidgetConfig: Codable, Equatable, Identifiable, Sendable {
 
     // Pin & per-widget local hide list
     public var pinnedItemID: String?
+    public var pinnedZoomScale: Double?
+    public var pinnedZoomOffsetX: Double?
+    public var pinnedZoomOffsetY: Double?
     public var hiddenItemIDs: [String]
 
     // Media source
@@ -325,6 +328,9 @@ public struct WidgetConfig: Codable, Equatable, Identifiable, Sendable {
         hideWhenDisplayDisconnected: Bool = false,
         spaceBehavior: SpaceBehavior = .allSpaces,
         pinnedItemID: String? = nil,
+        pinnedZoomScale: Double? = nil,
+        pinnedZoomOffsetX: Double? = nil,
+        pinnedZoomOffsetY: Double? = nil,
         hiddenItemIDs: [String] = [],
         sourceType: MediaSourceType = .photosAlbum,
         albumIdentifier: String? = nil,
@@ -366,6 +372,9 @@ public struct WidgetConfig: Codable, Equatable, Identifiable, Sendable {
         self.hideWhenDisplayDisconnected = hideWhenDisplayDisconnected
         self.spaceBehavior = spaceBehavior
         self.pinnedItemID = pinnedItemID
+        self.pinnedZoomScale = pinnedZoomScale
+        self.pinnedZoomOffsetX = pinnedZoomOffsetX
+        self.pinnedZoomOffsetY = pinnedZoomOffsetY
         self.hiddenItemIDs = hiddenItemIDs
         self.sourceType = sourceType
         self.albumIdentifier = albumIdentifier
@@ -410,6 +419,9 @@ public struct WidgetConfig: Codable, Equatable, Identifiable, Sendable {
         hideWhenDisplayDisconnected = try c.decodeIfPresent(Bool.self, forKey: .hideWhenDisplayDisconnected) ?? false
         spaceBehavior = try c.decodeIfPresent(SpaceBehavior.self, forKey: .spaceBehavior) ?? .allSpaces
         pinnedItemID = try c.decodeIfPresent(String.self, forKey: .pinnedItemID)
+        pinnedZoomScale = try c.decodeIfPresent(Double.self, forKey: .pinnedZoomScale)
+        pinnedZoomOffsetX = try c.decodeIfPresent(Double.self, forKey: .pinnedZoomOffsetX)
+        pinnedZoomOffsetY = try c.decodeIfPresent(Double.self, forKey: .pinnedZoomOffsetY)
         hiddenItemIDs = try c.decodeIfPresent([String].self, forKey: .hiddenItemIDs) ?? []
         sourceType = try c.decode(MediaSourceType.self, forKey: .sourceType)
         albumIdentifier = try c.decodeIfPresent(String.self, forKey: .albumIdentifier)

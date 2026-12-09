@@ -41,6 +41,7 @@
   "context.show_arrows": "Show Navigation Arrows",
   "context.show_resize_grip": "Show Resize Icon",
   "context.pin_photo": "Pin This Photo",
+  "context.reset_zoom": "Reset Zoom (1:1)",
   "context.hide_photo": "Hide This Photo",
   "context.edit_widget": "Edit Widget...",
   "context.lock_position": "Lock Position",

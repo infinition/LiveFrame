@@ -5,12 +5,12 @@ import QuartzCore
 import Photos
 
 /// Full-height lightbox preview overlay opened on a single click on any desktop widget.
-/// Dismisses cleanly on another click (inside or outside), Escape, or focus loss,
-/// and releases all high-resolution bitmaps and AVPlayer resources immediately on close.
+/// Supports smooth slide swipe transitions, trackpad pinch-to-zoom, Live Photo looping, and videos.
+/// Dismisses cleanly on click (inside or outside), Escape, or focus loss, releasing all preview resources.
 @MainActor
 public final class LightboxPreviewController: NSObject {
-    public var onRequestNext: (() -> (MediaItem?, Bool))?
-    public var onRequestPrevious: (() -> (MediaItem?, Bool))?
+    public var onRequestNext: (() -> (MediaItem?, CGImage?, Bool))?
+    public var onRequestPrevious: (() -> (MediaItem?, CGImage?, Bool))?
     public var onDismiss: (() -> Void)?
 
     private var window: LightboxWindow?
@@ -62,10 +62,17 @@ public final class LightboxPreviewController: NSObject {
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
 
-        loadAndDisplay(item: item, placeholderImage: placeholderImage, config: config, screenFrame: screenFrame)
+        loadAndDisplay(
+            item: item,
+            placeholderImage: placeholderImage,
+            config: config,
+            screenFrame: screenFrame,
+            slideDirection: nil
+        )
 
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.18
+            ctx.duration = 0.20
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             win.animator().alphaValue = 1.0
         }
     }
@@ -83,7 +90,7 @@ public final class LightboxPreviewController: NSObject {
 
         if animated {
             NSAnimationContext.runAnimationGroup({ ctx in
-                ctx.duration = 0.14
+                ctx.duration = 0.15
                 win.animator().alphaValue = 0
             }, completionHandler: {
                 Task { @MainActor in
@@ -101,24 +108,31 @@ public final class LightboxPreviewController: NSObject {
 
     private func navigate(_ direction: SwipeDirection) {
         guard let config = currentConfig, let screenFrame = window?.frame else { return }
-        let result: (MediaItem?, Bool)?
+        let result: (MediaItem?, CGImage?, Bool)?
         switch direction {
         case .next:
             result = onRequestNext?()
         case .previous:
             result = onRequestPrevious?()
         }
-        guard let (nextItem, changed) = result, changed, let item = nextItem else { return }
+        guard let (nextItem, cachedThumb, changed) = result, changed, let item = nextItem else { return }
         self.currentItem = item
         stopVideo()
-        loadAndDisplay(item: item, placeholderImage: nil, config: config, screenFrame: screenFrame)
+        loadAndDisplay(
+            item: item,
+            placeholderImage: cachedThumb,
+            config: config,
+            screenFrame: screenFrame,
+            slideDirection: direction
+        )
     }
 
     private func loadAndDisplay(
         item: MediaItem,
         placeholderImage: CGImage?,
         config: WidgetConfig,
-        screenFrame: NSRect
+        screenFrame: NSRect,
+        slideDirection: SwipeDirection?
     ) {
         imageTask?.cancel()
         stopVideo()
@@ -134,9 +148,21 @@ public final class LightboxPreviewController: NSObject {
         }
 
         let initialCardSize = Self.computeCardSize(aspectRatio: knownRatio ?? (4.0 / 3.0), containerSize: screenFrame.size)
-        backdropView?.updateCardSize(initialCardSize, animated: false)
-        if let placeholderImage {
-            backdropView?.setImage(placeholderImage, scale: scale)
+        backdropView?.resetZoom(animated: false)
+
+        if let direction = slideDirection {
+            // Animate card size + smooth slide immediately using cached thumbnail if available
+            backdropView?.transitionToCard(
+                size: initialCardSize,
+                image: placeholderImage,
+                scale: scale,
+                direction: direction
+            )
+        } else {
+            backdropView?.updateCardSize(initialCardSize, animated: false)
+            if let placeholderImage {
+                backdropView?.setImage(placeholderImage, scale: scale, crossfade: false)
+            }
         }
 
         let targetPixelSize = CGSize(
@@ -161,8 +187,19 @@ public final class LightboxPreviewController: NSObject {
             guard !Task.isCancelled, let self, self.currentItem?.id == item.id, let highRes else { return }
             let exactRatio = CGFloat(highRes.width) / max(1.0, CGFloat(highRes.height))
             let exactSize = Self.computeCardSize(aspectRatio: exactRatio, containerSize: screenFrame.size)
-            self.backdropView?.updateCardSize(exactSize, animated: true)
-            self.backdropView?.setImage(highRes, scale: scale)
+
+            if slideDirection != nil && placeholderImage == nil {
+                // No cached placeholder was available: play the smooth slide now as high-res arrives
+                self.backdropView?.transitionToCard(
+                    size: exactSize,
+                    image: highRes,
+                    scale: scale,
+                    direction: slideDirection!
+                )
+            } else {
+                self.backdropView?.updateCardSize(exactSize, animated: true)
+                self.backdropView?.setImage(highRes, scale: scale, crossfade: placeholderImage == nil)
+            }
         }
 
         // Play Live Photos and videos automatically inside the full-height preview
@@ -296,6 +333,7 @@ private final class LightboxBackdropView: NSView {
     private let dimLayer = CALayer()
     private let cardShadowLayer = CALayer()
     private let cardMaskLayer = CALayer()
+    private let mediaZoomLayer = CALayer()
     private let imageLayer = CALayer()
     private let videoLayerHost = CALayer()
     private let borderLayer = CALayer()
@@ -304,6 +342,7 @@ private final class LightboxBackdropView: NSView {
     private var activePlayerToken: UUID?
     private var readyObs: NSKeyValueObservation?
     private var swipeDetector = SwipeDetector()
+    private var zoomState: ZoomState = .identity
 
     private var cardSize: CGSize = CGSize(width: 600, height: 600)
 
@@ -321,7 +360,7 @@ private final class LightboxBackdropView: NSView {
         guard let root = layer else { return }
         root.backgroundColor = NSColor.clear.cgColor
 
-        dimLayer.backgroundColor = NSColor.black.withAlphaComponent(0.72).cgColor
+        dimLayer.backgroundColor = NSColor.black.withAlphaComponent(0.74).cgColor
         root.addSublayer(dimLayer)
 
         cardShadowLayer.shadowColor = NSColor.black.cgColor
@@ -337,13 +376,16 @@ private final class LightboxBackdropView: NSView {
         cardMaskLayer.backgroundColor = NSColor(calibratedWhite: 0.08, alpha: 1.0).cgColor
         cardShadowLayer.addSublayer(cardMaskLayer)
 
+        mediaZoomLayer.masksToBounds = true
+        cardMaskLayer.addSublayer(mediaZoomLayer)
+
         imageLayer.contentsGravity = .resizeAspect
         imageLayer.minificationFilter = .trilinear
         imageLayer.magnificationFilter = .linear
-        cardMaskLayer.addSublayer(imageLayer)
+        mediaZoomLayer.addSublayer(imageLayer)
 
         videoLayerHost.masksToBounds = true
-        cardMaskLayer.addSublayer(videoLayerHost)
+        mediaZoomLayer.addSublayer(videoLayerHost)
 
         borderLayer.cornerRadius = 18
         borderLayer.cornerCurve = .continuous
@@ -370,9 +412,13 @@ private final class LightboxBackdropView: NSView {
         let cardRect = CGRect(origin: origin, size: cardSize)
         cardShadowLayer.frame = cardRect
         cardMaskLayer.frame = cardShadowLayer.bounds
-        imageLayer.frame = cardMaskLayer.bounds
-        videoLayerHost.frame = cardMaskLayer.bounds
+        mediaZoomLayer.setAffineTransform(.identity)
+        mediaZoomLayer.frame = cardMaskLayer.bounds
+        imageLayer.frame = mediaZoomLayer.bounds
+        videoLayerHost.frame = mediaZoomLayer.bounds
         activePlayerLayer?.frame = videoLayerHost.bounds
+        zoomState = ZoomTransformMath.clamped(zoomState, viewSize: cardMaskLayer.bounds.size)
+        mediaZoomLayer.setAffineTransform(ZoomTransformMath.affineTransform(for: zoomState))
         borderLayer.frame = cardShadowLayer.bounds
     }
 
@@ -381,18 +427,131 @@ private final class LightboxBackdropView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(!animated)
         if animated {
-            CATransaction.setAnimationDuration(0.20)
+            CATransaction.setAnimationDuration(0.26)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0))
         }
         layoutCardLayers()
         CATransaction.commit()
     }
 
-    func setImage(_ cgImage: CGImage, scale: CGFloat) {
+    /// Smoothly slides the outgoing card away and glides the incoming card into view
+    /// with a soft cubic ease-out curve and coordinated frame resize.
+    func transitionToCard(size newSize: CGSize, image: CGImage?, scale: CGFloat, direction: SwipeDirection) {
+        let timing = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+        let duration: CFTimeInterval = 0.30
+        let travelX: CGFloat = (direction == .next) ? 110.0 : -110.0
+
+        // Snapshot outgoing photo into a temporary floating layer that glides out and fades smoothly
+        if let root = layer, let prevContents = imageLayer.contents {
+            let outgoing = CALayer()
+            outgoing.frame = cardShadowLayer.frame
+            outgoing.cornerRadius = 18
+            outgoing.cornerCurve = .continuous
+            outgoing.masksToBounds = true
+            outgoing.contents = prevContents
+            outgoing.contentsGravity = .resizeAspect
+            outgoing.contentsScale = scale
+            outgoing.opacity = 1.0
+            root.insertSublayer(outgoing, below: cardShadowLayer)
+
+            let outPos = CABasicAnimation(keyPath: "position.x")
+            outPos.fromValue = outgoing.position.x
+            outPos.toValue = outgoing.position.x - travelX * 1.15
+            outPos.duration = duration
+            outPos.timingFunction = timing
+
+            let outOpacity = CABasicAnimation(keyPath: "opacity")
+            outOpacity.fromValue = 1.0
+            outOpacity.toValue = 0.0
+            outOpacity.duration = duration * 0.85
+            outOpacity.timingFunction = timing
+
+            let outScale = CABasicAnimation(keyPath: "transform.scale")
+            outScale.fromValue = 1.0
+            outScale.toValue = 0.94
+            outScale.duration = duration
+            outScale.timingFunction = timing
+
+            let group = CAAnimationGroup()
+            group.animations = [outPos, outOpacity, outScale]
+            group.duration = duration
+            group.fillMode = .forwards
+            group.isRemovedOnCompletion = false
+
+            CATransaction.begin()
+            CATransaction.setCompletionBlock {
+                outgoing.removeFromSuperlayer()
+            }
+            outgoing.add(group, forKey: "liveframe.lightbox.out")
+            CATransaction.commit()
+        }
+
+        // Update frame and incoming image immediately, then glide cardShadowLayer smoothly into center
+        self.cardSize = newSize
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layoutCardLayers()
+        if let image {
+            imageLayer.contentsScale = scale
+            imageLayer.contents = image
+        }
+        CATransaction.commit()
+
+        let inPos = CABasicAnimation(keyPath: "position.x")
+        inPos.fromValue = cardShadowLayer.position.x + travelX
+        inPos.toValue = cardShadowLayer.position.x
+        inPos.duration = duration
+        inPos.timingFunction = timing
+
+        let inOpacity = CABasicAnimation(keyPath: "opacity")
+        inOpacity.fromValue = 0.25
+        inOpacity.toValue = 1.0
+        inOpacity.duration = duration
+        inOpacity.timingFunction = timing
+
+        let inScale = CABasicAnimation(keyPath: "transform.scale")
+        inScale.fromValue = 0.96
+        inScale.toValue = 1.0
+        inScale.duration = duration
+        inScale.timingFunction = timing
+
+        let inGroup = CAAnimationGroup()
+        inGroup.animations = [inPos, inOpacity, inScale]
+        inGroup.duration = duration
+        cardShadowLayer.add(inGroup, forKey: "liveframe.lightbox.in")
+    }
+
+    func setImage(_ cgImage: CGImage, scale: CGFloat, crossfade: Bool) {
+        if crossfade {
+            let anim = CATransition()
+            anim.type = .fade
+            anim.duration = 0.20
+            anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            imageLayer.add(anim, forKey: "liveframe.lightbox.fade")
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         imageLayer.contentsScale = scale
         imageLayer.contents = cgImage
         CATransaction.commit()
+    }
+
+    func applyZoom(_ newState: ZoomState, animated: Bool) {
+        let clamped = ZoomTransformMath.clamped(newState, viewSize: cardMaskLayer.bounds.size)
+        self.zoomState = clamped
+        CATransaction.begin()
+        CATransaction.setDisableActions(!animated)
+        if animated {
+            CATransaction.setAnimationDuration(0.20)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+        }
+        mediaZoomLayer.setAffineTransform(ZoomTransformMath.affineTransform(for: clamped))
+        CATransaction.commit()
+    }
+
+    func resetZoom(animated: Bool) {
+        guard zoomState != .identity else { return }
+        applyZoom(.identity, animated: animated)
     }
 
     func attachPlayer(_ player: AVPlayer, scale: CGFloat) {
@@ -441,6 +600,29 @@ private final class LightboxBackdropView: NSView {
             activePlayerLayer = nil
             pl.player = nil
             pl.removeFromSuperlayer()
+        }
+    }
+
+    override func magnify(with event: NSEvent) {
+        let localInView = convert(event.locationInWindow, from: nil)
+        let localInCard = CGPoint(
+            x: localInView.x - cardShadowLayer.frame.origin.x,
+            y: localInView.y - cardShadowLayer.frame.origin.y
+        )
+        let updated = ZoomTransformMath.applyMagnification(
+            current: zoomState,
+            magnification: event.magnification,
+            cursorInView: localInCard,
+            viewSize: cardMaskLayer.bounds.size
+        )
+        if event.phase == .ended || event.phase == .cancelled {
+            if updated.scale < ZoomTransformMath.snapToIdentityThreshold {
+                applyZoom(.identity, animated: true)
+            } else {
+                applyZoom(updated, animated: false)
+            }
+        } else {
+            applyZoom(updated, animated: false)
         }
     }
 
