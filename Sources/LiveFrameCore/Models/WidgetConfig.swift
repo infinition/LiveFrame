@@ -196,6 +196,20 @@ public enum OverlayVisibility: String, Codable, CaseIterable, Sendable, Identifi
     }
 }
 
+public enum AdaptiveAnchorCorner: String, Codable, CaseIterable, Sendable, Identifiable {
+    case bottomLeft
+    case bottomRight
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        switch self {
+        case .bottomLeft: return "size.anchor.bottom_left"
+        case .bottomRight: return "size.anchor.bottom_right"
+        }
+    }
+}
+
 public struct WidgetPosition: Codable, Equatable, Sendable {
     public var x: Double
     public var y: Double
@@ -218,6 +232,7 @@ public struct WidgetConfig: Codable, Equatable, Identifiable, Sendable {
     public var customWidth: Double
     public var customHeight: Double
     public var adaptToImageAspectRatio: Bool
+    public var adaptiveAnchorCorner: AdaptiveAnchorCorner
     public var position: WidgetPosition?
 
     // Media source
@@ -263,6 +278,7 @@ public struct WidgetConfig: Codable, Equatable, Identifiable, Sendable {
         customWidth: Double = 320,
         customHeight: Double = 320,
         adaptToImageAspectRatio: Bool = false,
+        adaptiveAnchorCorner: AdaptiveAnchorCorner = .bottomRight,
         position: WidgetPosition? = nil,
         sourceType: MediaSourceType = .photosAlbum,
         albumIdentifier: String? = nil,
@@ -295,6 +311,7 @@ public struct WidgetConfig: Codable, Equatable, Identifiable, Sendable {
         self.customWidth = customWidth
         self.customHeight = customHeight
         self.adaptToImageAspectRatio = adaptToImageAspectRatio
+        self.adaptiveAnchorCorner = adaptiveAnchorCorner
         self.position = position
         self.sourceType = sourceType
         self.albumIdentifier = albumIdentifier
@@ -330,6 +347,7 @@ public struct WidgetConfig: Codable, Equatable, Identifiable, Sendable {
         customWidth = try c.decodeIfPresent(Double.self, forKey: .customWidth) ?? 320
         customHeight = try c.decodeIfPresent(Double.self, forKey: .customHeight) ?? 320
         adaptToImageAspectRatio = try c.decodeIfPresent(Bool.self, forKey: .adaptToImageAspectRatio) ?? false
+        adaptiveAnchorCorner = try c.decodeIfPresent(AdaptiveAnchorCorner.self, forKey: .adaptiveAnchorCorner) ?? .bottomRight
         position = try c.decodeIfPresent(WidgetPosition.self, forKey: .position)
         sourceType = try c.decode(MediaSourceType.self, forKey: .sourceType)
         albumIdentifier = try c.decodeIfPresent(String.self, forKey: .albumIdentifier)

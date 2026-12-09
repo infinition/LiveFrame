@@ -71,6 +71,41 @@ final class WidgetConfigTests: XCTestCase {
         XCTAssertLessThan(ultraWide.height, 920)
     }
 
+    @MainActor
+    func testAdaptiveBottomCornerAnchoringPreservesBottomAndChosenCorner() {
+        let initial = NSRect(x: 1000, y: 80, width: 360, height: 240)
+
+        // Bottom-Right anchor keeps minY (80) and maxX (1360) invariant across portrait/landscape
+        let portraitBR = DesktopWidgetWindow.anchoredFrame(
+            from: initial,
+            newSize: CGSize(width: 220, height: 320),
+            anchor: .bottomRight,
+            screen: nil
+        )
+        XCTAssertEqual(portraitBR.minY, 80)
+        XCTAssertEqual(portraitBR.maxX, 1360)
+        XCTAssertEqual(portraitBR.minX, 1140)
+
+        let backToLandscapeBR = DesktopWidgetWindow.anchoredFrame(
+            from: portraitBR,
+            newSize: CGSize(width: 360, height: 240),
+            anchor: .bottomRight,
+            screen: nil
+        )
+        XCTAssertEqual(backToLandscapeBR, initial)
+
+        // Bottom-Left anchor keeps minY (80) and minX (1000) invariant
+        let portraitBL = DesktopWidgetWindow.anchoredFrame(
+            from: initial,
+            newSize: CGSize(width: 220, height: 320),
+            anchor: .bottomLeft,
+            screen: nil
+        )
+        XCTAssertEqual(portraitBL.minY, 80)
+        XCTAssertEqual(portraitBL.minX, 1000)
+        XCTAssertEqual(portraitBL.maxX, 1220)
+    }
+
     func testSettingsCodableRoundTrip() throws {
         let w = WidgetConfig(
             name: "Milo",

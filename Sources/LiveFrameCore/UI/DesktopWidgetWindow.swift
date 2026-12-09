@@ -38,17 +38,46 @@ public final class DesktopWidgetWindow: NSPanel {
     public override var canBecomeKey: Bool { false }
     public override var canBecomeMain: Bool { false }
 
-    public func applyFrameSize(_ newSize: CGSize, anchorCenter: Bool = false, animated: Bool = false) {
-        let oldFrame = self.frame
-        var newOrigin = oldFrame.origin
-        if anchorCenter {
-            newOrigin.x = oldFrame.midX - newSize.width / 2.0
-            newOrigin.y = oldFrame.midY - newSize.height / 2.0
-        } else {
-            newOrigin.y = oldFrame.maxY - newSize.height
+    /// Computes a resized frame whose bottom edge (`minY`) and chosen bottom corner (`minX` or `maxX`)
+    /// remain fixed across portrait/landscape photo transitions.
+    public static func anchoredFrame(
+        from oldFrame: NSRect,
+        newSize: CGSize,
+        anchor: AdaptiveAnchorCorner,
+        screen: NSScreen?
+    ) -> NSRect {
+        let originX: CGFloat
+        switch anchor {
+        case .bottomLeft:
+            originX = oldFrame.minX
+        case .bottomRight:
+            originX = oldFrame.maxX - newSize.width
         }
-        let clampedOrigin = Self.clampOrigin(newOrigin, size: newSize, screen: self.screen ?? NSScreen.main)
-        let targetFrame = NSRect(origin: clampedOrigin, size: newSize)
+        let originY = oldFrame.minY
+        let clampedOrigin = clampOrigin(NSPoint(x: originX, y: originY), size: newSize, screen: screen)
+        return NSRect(origin: clampedOrigin, size: newSize)
+    }
+
+    public func applyFrameSize(
+        _ newSize: CGSize,
+        anchor: AdaptiveAnchorCorner? = nil,
+        animated: Bool = false
+    ) {
+        let oldFrame = self.frame
+        let targetFrame: NSRect
+        if let anchor {
+            targetFrame = Self.anchoredFrame(
+                from: oldFrame,
+                newSize: newSize,
+                anchor: anchor,
+                screen: self.screen ?? NSScreen.main
+            )
+        } else {
+            let newOrigin = NSPoint(x: oldFrame.origin.x, y: oldFrame.maxY - newSize.height)
+            let clampedOrigin = Self.clampOrigin(newOrigin, size: newSize, screen: self.screen ?? NSScreen.main)
+            targetFrame = NSRect(origin: clampedOrigin, size: newSize)
+        }
+
         if abs(oldFrame.width - targetFrame.width) < 0.5 && abs(oldFrame.height - targetFrame.height) < 0.5
             && abs(oldFrame.origin.x - targetFrame.origin.x) < 0.5 && abs(oldFrame.origin.y - targetFrame.origin.y) < 0.5 {
             return
@@ -70,7 +99,7 @@ public final class DesktopWidgetWindow: NSPanel {
     }
 
     public func applyWidgetSize(_ size: WidgetSize, keepTopLeft: Bool = true) {
-        applyFrameSize(size.dimensions, anchorCenter: !keepTopLeft, animated: false)
+        applyFrameSize(size.dimensions, anchor: nil, animated: false)
     }
 
     public static func clampOrigin(_ origin: NSPoint, size: NSSize, screen: NSScreen?) -> NSPoint {

@@ -241,11 +241,30 @@ private struct WidgetEditorView: View {
 
                 Divider()
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Toggle(l10n.t("size.adapt_to_image"), isOn: binding(\.adaptToImageAspectRatio))
-                    Text(l10n.t("size.adapt_to_image_hint"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Toggle(l10n.t("size.adapt_to_image"), isOn: binding(\.adaptToImageAspectRatio))
+                        Text(l10n.t("size.adapt_to_image_hint"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if widget.adaptToImageAspectRatio {
+                        HStack {
+                            Text(l10n.t("size.anchor_corner"))
+                                .font(.callout)
+                            Spacer()
+                            Picker("", selection: binding(\.adaptiveAnchorCorner)) {
+                                ForEach(AdaptiveAnchorCorner.allCases) { corner in
+                                    Text(l10n.t(corner.localizationKey)).tag(corner)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .frame(width: 220)
+                        }
+                        .padding(.leading, 18)
+                    }
                 }
             }
         }

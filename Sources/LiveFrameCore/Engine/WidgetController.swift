@@ -189,10 +189,15 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
             || oldConfig.customWidth != newConfig.customWidth
             || oldConfig.customHeight != newConfig.customHeight
             || oldConfig.adaptToImageAspectRatio != newConfig.adaptToImageAspectRatio
+            || oldConfig.adaptiveAnchorCorner != newConfig.adaptiveAnchorCorner
 
         if frameLayoutChanged {
             let targetSize = newConfig.resolvedDimensions(forImagePixelSize: currentItem?.pixelSize)
-            window.applyFrameSize(targetSize, anchorCenter: newConfig.adaptToImageAspectRatio, animated: false)
+            window.applyFrameSize(
+                targetSize,
+                anchor: newConfig.adaptToImageAspectRatio ? newConfig.adaptiveAnchorCorner : nil,
+                animated: false
+            )
             self.config.position = WidgetPosition(x: window.frame.origin.x, y: window.frame.origin.y)
         }
 
@@ -386,7 +391,7 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
     private func adaptWindowFrameIfNeeded(forImagePixelSize imageSize: CGSize?, animated: Bool) {
         guard config.adaptToImageAspectRatio else { return }
         let target = config.resolvedDimensions(forImagePixelSize: imageSize)
-        window.applyFrameSize(target, anchorCenter: true, animated: animated)
+        window.applyFrameSize(target, anchor: config.adaptiveAnchorCorner, animated: animated)
     }
 
     private func showCurrentItem(transition: TransitionStyle, slideDirection: SwipeDirection?) {
@@ -739,6 +744,28 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
         adaptItem.state = config.adaptToImageAspectRatio ? .on : .off
         sizeSubmenu.addItem(adaptItem)
 
+        if config.adaptToImageAspectRatio {
+            let anchorLeft = NSMenuItem(
+                title: l10n.t("context.anchor_bottom_left"),
+                action: #selector(ctxSelectAnchor(_:)),
+                keyEquivalent: ""
+            )
+            anchorLeft.target = self
+            anchorLeft.representedObject = AdaptiveAnchorCorner.bottomLeft.rawValue
+            anchorLeft.state = (config.adaptiveAnchorCorner == .bottomLeft) ? .on : .off
+            sizeSubmenu.addItem(anchorLeft)
+
+            let anchorRight = NSMenuItem(
+                title: l10n.t("context.anchor_bottom_right"),
+                action: #selector(ctxSelectAnchor(_:)),
+                keyEquivalent: ""
+            )
+            anchorRight.target = self
+            anchorRight.representedObject = AdaptiveAnchorCorner.bottomRight.rawValue
+            anchorRight.state = (config.adaptiveAnchorCorner == .bottomRight) ? .on : .off
+            sizeSubmenu.addItem(anchorRight)
+        }
+
         sizeMenuItem.submenu = sizeSubmenu
         menu.addItem(sizeMenuItem)
 
@@ -834,6 +861,15 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
     @objc private func ctxToggleAdapt() {
         var updated = config
         updated.adaptToImageAspectRatio.toggle()
+        updateConfig(updated)
+        delegate?.widgetController(self, didUpdateConfig: config)
+    }
+
+    @objc private func ctxSelectAnchor(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let corner = AdaptiveAnchorCorner(rawValue: raw) else { return }
+        var updated = config
+        updated.adaptiveAnchorCorner = corner
         updateConfig(updated)
         delegate?.widgetController(self, didUpdateConfig: config)
     }
