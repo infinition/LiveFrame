@@ -1,0 +1,75 @@
+import XCTest
+@testable import LiveFrameCore
+
+final class WidgetConfigTests: XCTestCase {
+    func testExactMacOSWidgetKitDimensions() {
+        XCTAssertEqual(WidgetSize.small.dimensions, CGSize(width: 170, height: 170))
+        XCTAssertEqual(WidgetSize.medium.dimensions, CGSize(width: 364, height: 170))
+        XCTAssertEqual(WidgetSize.large.dimensions, CGSize(width: 364, height: 376))
+        XCTAssertEqual(WidgetSize.extraLarge.dimensions, CGSize(width: 752, height: 376))
+        for sz in WidgetSize.allCases {
+            XCTAssertEqual(sz.cornerRadius, 22.0)
+        }
+    }
+
+    func testRotationIntervals() {
+        var cfg = WidgetConfig(rotationPreset: .manual)
+        XCTAssertNil(cfg.effectiveRotationInterval)
+
+        cfg.rotationPreset = .fifteenMinutes
+        XCTAssertEqual(cfg.effectiveRotationInterval, 900)
+
+        cfg.rotationPreset = .custom
+        cfg.customIntervalMinutes = 7
+        XCTAssertEqual(cfg.effectiveRotationInterval, 420)
+
+        // Clamping lower bound
+        cfg.customIntervalMinutes = 0
+        XCTAssertEqual(cfg.effectiveRotationInterval, 60)
+    }
+
+    func testSettingsCodableRoundTrip() throws {
+        let w = WidgetConfig(
+            name: "Milo",
+            size: .large,
+            position: WidgetPosition(x: 120, y: 240),
+            sourceType: .photosAlbum,
+            albumIdentifier: "ALBUM-123",
+            albumTitle: "Milo",
+            playLivePhotosOnHover: true,
+            includeVideos: true,
+            hoverActivationDelayMs: 200,
+            rotationPreset: .thirtyMinutes
+        )
+        let original = AppSettings(
+            language: .fr,
+            launchAtLogin: true,
+            pauseWhenOccluded: true,
+            respectLowPowerMode: true,
+            disableHoverVideoOnBattery: true,
+            widgets: [w]
+        )
+
+        let data = try JSONEncoder().encode(original)
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: data)
+        XCTAssertEqual(original, decoded)
+    }
+
+    @MainActor
+    func testLocalizationParityBetweenEnglishAndFrench() {
+        let l10n = L10n()
+        let enKeys = l10n.allKeys(for: "en")
+        let frKeys = l10n.allKeys(for: "fr")
+        XCTAssertFalse(enKeys.isEmpty)
+        XCTAssertEqual(enKeys, frKeys, "en.json and fr.json must define identical translation keys")
+
+        // Verify no em dash exists in any localized string
+        for lang in [AppLanguage.en, AppLanguage.fr] {
+            l10n.setLanguage(lang)
+            for key in enKeys {
+                let value = l10n.t(key)
+                XCTAssertFalse(value.contains("\u{2014}"), "Em dash found in \(lang.rawValue) key \(key)")
+            }
+        }
+    }
+}
