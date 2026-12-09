@@ -150,19 +150,24 @@ public final class LightboxPreviewController: NSObject {
         let initialCardSize = Self.computeCardSize(aspectRatio: knownRatio ?? (4.0 / 3.0), containerSize: screenFrame.size)
         backdropView?.resetZoom(animated: false)
 
-        if let direction = slideDirection {
-            // Animate card size + smooth slide immediately using cached thumbnail if available
+        let didSlideImmediately: Bool
+        if let direction = slideDirection, let placeholderImage {
             backdropView?.transitionToCard(
                 size: initialCardSize,
                 image: placeholderImage,
                 scale: scale,
                 direction: direction
             )
-        } else {
+            didSlideImmediately = true
+        } else if slideDirection == nil {
             backdropView?.updateCardSize(initialCardSize, animated: false)
             if let placeholderImage {
                 backdropView?.setImage(placeholderImage, scale: scale, crossfade: false)
             }
+            didSlideImmediately = false
+        } else {
+            // Wait for high-res image to arrive before playing the non-overlapping carousel slide
+            didSlideImmediately = false
         }
 
         let targetPixelSize = CGSize(
@@ -188,17 +193,16 @@ public final class LightboxPreviewController: NSObject {
             let exactRatio = CGFloat(highRes.width) / max(1.0, CGFloat(highRes.height))
             let exactSize = Self.computeCardSize(aspectRatio: exactRatio, containerSize: screenFrame.size)
 
-            if slideDirection != nil && placeholderImage == nil {
-                // No cached placeholder was available: play the smooth slide now as high-res arrives
+            if let direction = slideDirection, !didSlideImmediately {
                 self.backdropView?.transitionToCard(
                     size: exactSize,
                     image: highRes,
                     scale: scale,
-                    direction: slideDirection!
+                    direction: direction
                 )
             } else {
                 self.backdropView?.updateCardSize(exactSize, animated: true)
-                self.backdropView?.setImage(highRes, scale: scale, crossfade: placeholderImage == nil)
+                self.backdropView?.setImage(highRes, scale: scale, crossfade: false)
             }
         }
 
@@ -341,6 +345,7 @@ private final class LightboxBackdropView: NSView {
     private var activePlayerLayer: AVPlayerLayer?
     private var activePlayerToken: UUID?
     private var readyObs: NSKeyValueObservation?
+    private var activeOutgoingLayer: CALayer?
     private var swipeDetector = SwipeDetector()
     private var zoomState: ZoomState = .identity
 
@@ -434,91 +439,82 @@ private final class LightboxBackdropView: NSView {
         CATransaction.commit()
     }
 
-    /// Smoothly slides the outgoing card away and glides the incoming card into view
-    /// with a soft cubic ease-out curve and coordinated frame resize.
-    func transitionToCard(size newSize: CGSize, image: CGImage?, scale: CGFloat, direction: SwipeDirection) {
+    /// Non-overlapping side-by-side carousel slide matching Apple Photos:
+    /// outgoing photo glides completely clear of the incoming photo with a clean 48pt gap so they never bleed through.
+    func transitionToCard(size newSize: CGSize, image: CGImage, scale: CGFloat, direction: SwipeDirection) {
         let timing = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
-        let duration: CFTimeInterval = 0.30
-        let travelX: CGFloat = (direction == .next) ? 110.0 : -110.0
+        let duration: CFTimeInterval = 0.28
+        let gap: CGFloat = 48.0
 
-        // Snapshot outgoing photo into a temporary floating layer that glides out and fades smoothly
-        if let root = layer, let prevContents = imageLayer.contents {
+        // Clean up any previous outgoing layer immediately during rapid swipes
+        activeOutgoingLayer?.removeAllAnimations()
+        activeOutgoingLayer?.removeFromSuperlayer()
+        activeOutgoingLayer = nil
+        cardShadowLayer.removeAllAnimations()
+
+        let oldFrame = cardShadowLayer.frame
+        let travel = (oldFrame.width + newSize.width) / 2.0 + gap
+        let signedTravel: CGFloat = (direction == .next) ? travel : -travel
+
+        if let root = layer, let prevContents = imageLayer.contents, oldFrame.width > 0 {
             let outgoing = CALayer()
-            outgoing.frame = cardShadowLayer.frame
+            outgoing.frame = oldFrame
             outgoing.cornerRadius = 18
             outgoing.cornerCurve = .continuous
             outgoing.masksToBounds = true
+            outgoing.backgroundColor = NSColor(calibratedWhite: 0.08, alpha: 1.0).cgColor
             outgoing.contents = prevContents
             outgoing.contentsGravity = .resizeAspect
             outgoing.contentsScale = scale
             outgoing.opacity = 1.0
             root.insertSublayer(outgoing, below: cardShadowLayer)
+            self.activeOutgoingLayer = outgoing
 
             let outPos = CABasicAnimation(keyPath: "position.x")
             outPos.fromValue = outgoing.position.x
-            outPos.toValue = outgoing.position.x - travelX * 1.15
+            outPos.toValue = outgoing.position.x - signedTravel
             outPos.duration = duration
             outPos.timingFunction = timing
 
             let outOpacity = CABasicAnimation(keyPath: "opacity")
             outOpacity.fromValue = 1.0
             outOpacity.toValue = 0.0
-            outOpacity.duration = duration * 0.85
+            outOpacity.duration = duration
             outOpacity.timingFunction = timing
 
-            let outScale = CABasicAnimation(keyPath: "transform.scale")
-            outScale.fromValue = 1.0
-            outScale.toValue = 0.94
-            outScale.duration = duration
-            outScale.timingFunction = timing
-
             let group = CAAnimationGroup()
-            group.animations = [outPos, outOpacity, outScale]
+            group.animations = [outPos, outOpacity]
             group.duration = duration
             group.fillMode = .forwards
             group.isRemovedOnCompletion = false
 
             CATransaction.begin()
-            CATransaction.setCompletionBlock {
+            CATransaction.setCompletionBlock { [weak self] in
                 outgoing.removeFromSuperlayer()
+                if self?.activeOutgoingLayer === outgoing {
+                    self?.activeOutgoingLayer = nil
+                }
             }
             outgoing.add(group, forKey: "liveframe.lightbox.out")
             CATransaction.commit()
         }
 
-        // Update frame and incoming image immediately, then glide cardShadowLayer smoothly into center
+        // Update incoming card to final centered layout and slide it in cleanly from the non-overlapping side
         self.cardSize = newSize
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layoutCardLayers()
-        if let image {
-            imageLayer.contentsScale = scale
-            imageLayer.contents = image
-        }
+        imageLayer.contentsScale = scale
+        imageLayer.contents = image
         CATransaction.commit()
 
         let inPos = CABasicAnimation(keyPath: "position.x")
-        inPos.fromValue = cardShadowLayer.position.x + travelX
+        inPos.fromValue = cardShadowLayer.position.x + signedTravel
         inPos.toValue = cardShadowLayer.position.x
         inPos.duration = duration
         inPos.timingFunction = timing
 
-        let inOpacity = CABasicAnimation(keyPath: "opacity")
-        inOpacity.fromValue = 0.25
-        inOpacity.toValue = 1.0
-        inOpacity.duration = duration
-        inOpacity.timingFunction = timing
-
-        let inScale = CABasicAnimation(keyPath: "transform.scale")
-        inScale.fromValue = 0.96
-        inScale.toValue = 1.0
-        inScale.duration = duration
-        inScale.timingFunction = timing
-
-        let inGroup = CAAnimationGroup()
-        inGroup.animations = [inPos, inOpacity, inScale]
-        inGroup.duration = duration
-        cardShadowLayer.add(inGroup, forKey: "liveframe.lightbox.in")
+        cardShadowLayer.add(inPos, forKey: "liveframe.lightbox.in")
     }
 
     func setImage(_ cgImage: CGImage, scale: CGFloat, crossfade: Bool) {

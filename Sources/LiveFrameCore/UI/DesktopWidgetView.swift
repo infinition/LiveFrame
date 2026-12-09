@@ -43,6 +43,8 @@ public final class DesktopWidgetView: NSView {
     private var trackingArea: NSTrackingArea?
     public private(set) var zoomState: ZoomState = .identity
     private var panStartZoomOffset: CGPoint?
+    private var globalMagnifyMonitor: Any?
+    private var localMagnifyMonitor: Any?
 
     private struct ResizeEdges: OptionSet {
         let rawValue: Int
@@ -744,12 +746,76 @@ public final class DesktopWidgetView: NSView {
         CATransaction.commit()
     }
 
-    // MARK: - Mouse, Hover, Drag & 2-Finger Trackpad Swipe
+    // MARK: - Mouse, Hover, Drag, Pinch-to-Zoom & 2-Finger Trackpad Swipe
+
+    public override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            removeMagnifyMonitors()
+        }
+    }
+
+    private func installMagnifyMonitors() {
+        guard globalMagnifyMonitor == nil && localMagnifyMonitor == nil else { return }
+
+        globalMagnifyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .magnify) { [weak self] event in
+            Task { @MainActor [weak self] in
+                self?.handleMagnifyEvent(event)
+            }
+        }
+
+        localMagnifyMonitor = NSEvent.addLocalMonitorForEvents(matching: .magnify) { [weak self] event in
+            guard let self, self.isHovered, self.currentItem != nil, self.placeholderState == .none else {
+                return event
+            }
+            self.handleMagnifyEvent(event)
+            return nil
+        }
+    }
+
+    private func removeMagnifyMonitors() {
+        if let mon = globalMagnifyMonitor {
+            NSEvent.removeMonitor(mon)
+            globalMagnifyMonitor = nil
+        }
+        if let mon = localMagnifyMonitor {
+            NSEvent.removeMonitor(mon)
+            localMagnifyMonitor = nil
+        }
+    }
+
+    private func handleMagnifyEvent(_ event: NSEvent) {
+        guard isHovered, currentItem != nil, placeholderState == .none, let win = window else { return }
+        let screenPoint = NSEvent.mouseLocation
+        guard win.frame.contains(screenPoint) else { return }
+        let winPoint = win.convertPoint(fromScreen: screenPoint)
+        let localPoint = convert(winPoint, from: nil)
+
+        let updated = ZoomTransformMath.applyMagnification(
+            current: zoomState,
+            magnification: event.magnification,
+            cursorInView: localPoint,
+            viewSize: cardLayer.bounds.size
+        )
+
+        if event.phase == .ended || event.phase == .cancelled {
+            if updated.scale < ZoomTransformMath.snapToIdentityThreshold {
+                applyZoomState(.identity, animated: true)
+                delegate?.widgetView(self, didCommitZoom: .identity)
+            } else {
+                applyZoomState(updated, animated: false)
+                delegate?.widgetView(self, didCommitZoom: updated)
+            }
+        } else {
+            applyZoomState(updated, animated: false)
+        }
+    }
 
     public override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
         guard !isHovered else { return }
         isHovered = true
+        installMagnifyMonitors()
         updateTintAppearance(animated: true)
         updateOverlaysVisibility(animated: true)
         delegate?.widgetView(self, hoverChanged: true)
@@ -806,6 +872,7 @@ public final class DesktopWidgetView: NSView {
         super.mouseExited(with: event)
         guard isHovered else { return }
         isHovered = false
+        removeMagnifyMonitors()
         NSCursor.arrow.set()
         swipeDetector.reset()
         updateTintAppearance(animated: true)
@@ -825,29 +892,10 @@ public final class DesktopWidgetView: NSView {
     }
 
     public override func magnify(with event: NSEvent) {
-        guard currentItem != nil, placeholderState == .none else {
-            super.magnify(with: event)
-            return
-        }
-
-        let localPoint = convert(event.locationInWindow, from: nil)
-        let updated = ZoomTransformMath.applyMagnification(
-            current: zoomState,
-            magnification: event.magnification,
-            cursorInView: localPoint,
-            viewSize: cardLayer.bounds.size
-        )
-
-        if event.phase == .ended || event.phase == .cancelled {
-            if updated.scale < ZoomTransformMath.snapToIdentityThreshold {
-                applyZoomState(.identity, animated: true)
-                delegate?.widgetView(self, didCommitZoom: .identity)
-            } else {
-                applyZoomState(updated, animated: false)
-                delegate?.widgetView(self, didCommitZoom: updated)
-            }
-        } else {
-            applyZoomState(updated, animated: false)
+        // Handled via hover-scoped local/global .magnify monitors so non-activating desktop panels
+        // receive trackpad pinch gestures reliably even when Finder or another app is frontmost.
+        if localMagnifyMonitor == nil && isHovered {
+            handleMagnifyEvent(event)
         }
     }
 
