@@ -104,6 +104,7 @@ private struct WidgetEditorView: View {
     @ObservedObject var coordinator: AppCoordinator
     @ObservedObject var l10n = L10n.shared
     let widget: WidgetConfig
+    @State private var showingHiddenSheet = false
 
     private func binding<T>(_ keyPath: WritableKeyPath<WidgetConfig, T>) -> Binding<T> {
         Binding(
@@ -131,6 +132,9 @@ private struct WidgetEditorView: View {
                 actionsSection
             }
             .padding(20)
+        }
+        .sheet(isPresented: $showingHiddenSheet) {
+            HiddenPhotosSheet(coordinator: coordinator, widgetID: widget.id)
         }
     }
 
@@ -408,6 +412,11 @@ private struct WidgetEditorView: View {
                         Text(hiddenText)
                             .font(.caption)
                             .foregroundStyle(.orange)
+                        Button(l10n.t("settings.source.manage_hidden")) {
+                            showingHiddenSheet = true
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
                         Button(l10n.t("settings.source.restore_hidden")) {
                             var updated = widget
                             updated.hiddenItemIDs = []
@@ -919,6 +928,169 @@ private struct GeneralEfficiencyView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.secondary.opacity(0.08)))
+    }
+}
+
+// MARK: - Hidden Photos Management Sheet
+
+private struct HiddenPhotosSheet: View {
+    @ObservedObject var coordinator: AppCoordinator
+    @ObservedObject var l10n = L10n.shared
+    @Environment(\.dismiss) private var dismiss
+    let widgetID: UUID
+
+    private var currentWidget: WidgetConfig? {
+        coordinator.settings.widgets.first(where: { $0.id == widgetID })
+    }
+
+    private var hiddenIDs: [String] {
+        currentWidget?.hiddenItemIDs ?? []
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(l10n.t("settings.hidden.title"))
+                        .font(.headline)
+                    Text(l10n.t("settings.hidden.subtitle"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if !hiddenIDs.isEmpty {
+                    Button(l10n.t("settings.source.restore_hidden")) {
+                        restoreAll()
+                    }
+                    .buttonStyle(.bordered)
+                }
+                Button(l10n.t("settings.hidden.done")) {
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .padding(16)
+
+            Divider()
+
+            if hiddenIDs.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "eye")
+                        .font(.largeTitle)
+                        .foregroundStyle(.secondary)
+                    Text(l10n.t("settings.hidden.empty"))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 12)], spacing: 12) {
+                        ForEach(hiddenIDs, id: \.self) { itemID in
+                            HiddenPhotoTile(
+                                itemID: itemID,
+                                sourceType: currentWidget?.sourceType ?? .photosAlbum,
+                                tooltip: l10n.t("settings.hidden.unhide_tooltip"),
+                                onRestore: { unhide(itemID: itemID) }
+                            )
+                        }
+                    }
+                    .padding(16)
+                }
+            }
+        }
+        .frame(minWidth: 520, idealWidth: 580, minHeight: 380, idealHeight: 440)
+    }
+
+    private func unhide(itemID: String) {
+        guard var updated = currentWidget else { return }
+        updated.hiddenItemIDs.removeAll { $0 == itemID }
+        coordinator.updateWidget(updated)
+    }
+
+    private func restoreAll() {
+        guard var updated = currentWidget else { return }
+        updated.hiddenItemIDs = []
+        coordinator.updateWidget(updated)
+        dismiss()
+    }
+}
+
+private struct HiddenPhotoTile: View {
+    let itemID: String
+    let sourceType: MediaSourceType
+    let tooltip: String
+    let onRestore: () -> Void
+
+    @State private var thumbnail: NSImage?
+    @State private var isHovering: Bool = false
+
+    var body: some View {
+        Button(action: onRestore) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.secondary.opacity(0.14))
+
+                if let thumbnail {
+                    Image(nsImage: thumbnail)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: 112, height: 112)
+                        .clipped()
+                } else {
+                    Image(systemName: "photo")
+                        .font(.title2)
+                        .foregroundStyle(.secondary)
+                }
+
+                if isHovering {
+                    Color.black.opacity(0.45)
+                    Image(systemName: "eye.fill")
+                        .font(.title2)
+                        .foregroundStyle(.white)
+                }
+            }
+            .frame(width: 112, height: 112)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(isHovering ? Color.accentColor : Color.secondary.opacity(0.22), lineWidth: isHovering ? 2 : 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .help(tooltip)
+        .onHover { hovering in
+            isHovering = hovering
+        }
+        .task(id: itemID) {
+            await loadThumbnail()
+        }
+    }
+
+    private func loadThumbnail() async {
+        let pixelSize = CGSize(width: 224, height: 224)
+        let cgImage: CGImage?
+        switch sourceType {
+        case .photosAlbum:
+            cgImage = await PhotoLibraryService.shared.requestThumbnail(
+                assetID: itemID,
+                targetPixelSize: pixelSize,
+                contentMode: .aspectFill
+            )
+        case .localFolder:
+            let url = URL(fileURLWithPath: itemID)
+            let isVideo = ["mov", "mp4", "m4v"].contains(url.pathExtension.lowercased())
+            let item = MediaItem(
+                id: itemID,
+                kind: isVideo ? .video : .photo,
+                sourceType: .localFolder,
+                fileURL: url
+            )
+            cgImage = await FolderMediaService.shared.loadThumbnail(for: item, maxPixelDimension: 224)
+        }
+
+        if let cgImage {
+            self.thumbnail = NSImage(cgImage: cgImage, size: NSSize(width: 112, height: 112))
+        }
     }
 }
 

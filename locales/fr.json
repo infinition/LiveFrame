@@ -96,7 +96,13 @@
   "settings.source.unpin": "Désépingler",
   "settings.source.hidden_count.one": "1 photo masquée",
   "settings.source.hidden_count.other": "{count} photos masquées",
+  "settings.source.manage_hidden": "Voir les masquées...",
   "settings.source.restore_hidden": "Réafficher tout",
+  "settings.hidden.title": "Photos masquées",
+  "settings.hidden.subtitle": "Cliquez sur une photo pour la réafficher immédiatement dans ce widget.",
+  "settings.hidden.empty": "Aucune photo masquée pour ce widget.",
+  "settings.hidden.unhide_tooltip": "Cliquer pour réafficher",
+  "settings.hidden.done": "Terminé",
 
   "settings.playback.live_on_hover": "Lire les Live Photos en boucle au survol",
   "settings.playback.include_videos": "Inclure les vidéos dans la rotation",
