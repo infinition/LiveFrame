@@ -17,6 +17,7 @@ public final class DesktopWidgetWindow: NSPanel {
         self.level = NSWindow.Level(rawValue: desktopIconLevel + 1)
 
         self.isFloatingPanel = false
+        self.becomesKeyOnlyIfNeeded = true
         self.hidesOnDeactivate = false
         self.isOpaque = false
         self.backgroundColor = .clear
@@ -35,7 +36,10 @@ public final class DesktopWidgetWindow: NSPanel {
         ]
     }
 
-    public override var canBecomeKey: Bool { false }
+    // Allowing key status on a .nonactivatingPanel with becomesKeyOnlyIfNeeded = true
+    // lets macOS WindowServer route trackpad .magnify (pinch-to-zoom) gestures to the widget
+    // without stealing focus from the user's active application.
+    public override var canBecomeKey: Bool { true }
     public override var canBecomeMain: Bool { false }
 
     public func applySpaceBehavior(_ behavior: SpaceBehavior) {

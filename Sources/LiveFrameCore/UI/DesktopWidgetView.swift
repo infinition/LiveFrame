@@ -45,6 +45,8 @@ public final class DesktopWidgetView: NSView {
     private var panStartZoomOffset: CGPoint?
     private var globalMagnifyMonitor: Any?
     private var localMagnifyMonitor: Any?
+    private var lastMagnifyEventTimestamp: TimeInterval = -1
+    private var zoomCommitDebounceTask: Task<Void, Never>?
 
     private struct ResizeEdges: OptionSet {
         let rawValue: Int
@@ -97,6 +99,7 @@ public final class DesktopWidgetView: NSView {
         self.config = config
         super.init(frame: frameRect)
         self.wantsLayer = true
+        self.allowedTouchTypes = [.indirect]
         self.layerContentsRedrawPolicy = .onSetNeedsDisplay
         setupLayers()
         setupOverlays()
@@ -748,6 +751,13 @@ public final class DesktopWidgetView: NSView {
 
     // MARK: - Mouse, Hover, Drag, Pinch-to-Zoom & 2-Finger Trackpad Swipe
 
+    public override var acceptsFirstResponder: Bool { true }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        window?.makeFirstResponder(self)
+    }
+
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
         if newWindow == nil {
@@ -774,6 +784,8 @@ public final class DesktopWidgetView: NSView {
     }
 
     private func removeMagnifyMonitors() {
+        zoomCommitDebounceTask?.cancel()
+        zoomCommitDebounceTask = nil
         if let mon = globalMagnifyMonitor {
             NSEvent.removeMonitor(mon)
             globalMagnifyMonitor = nil
@@ -786,8 +798,11 @@ public final class DesktopWidgetView: NSView {
 
     private func handleMagnifyEvent(_ event: NSEvent) {
         guard isHovered, currentItem != nil, placeholderState == .none, let win = window else { return }
+        // Deduplicate if both responder chain and event monitor see the exact same NSEvent
+        guard event.timestamp != lastMagnifyEventTimestamp else { return }
+        lastMagnifyEventTimestamp = event.timestamp
+
         let screenPoint = NSEvent.mouseLocation
-        guard win.frame.contains(screenPoint) else { return }
         let winPoint = win.convertPoint(fromScreen: screenPoint)
         let localPoint = convert(winPoint, from: nil)
 
@@ -799,15 +814,28 @@ public final class DesktopWidgetView: NSView {
         )
 
         if event.phase == .ended || event.phase == .cancelled {
-            if updated.scale < ZoomTransformMath.snapToIdentityThreshold {
-                applyZoomState(.identity, animated: true)
-                delegate?.widgetView(self, didCommitZoom: .identity)
-            } else {
-                applyZoomState(updated, animated: false)
-                delegate?.widgetView(self, didCommitZoom: updated)
-            }
+            zoomCommitDebounceTask?.cancel()
+            zoomCommitDebounceTask = nil
+            commitZoomState(updated)
         } else {
             applyZoomState(updated, animated: false)
+            // Fallback debounced commit in case a global monitor omits .ended phase
+            zoomCommitDebounceTask?.cancel()
+            zoomCommitDebounceTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                guard !Task.isCancelled, let self else { return }
+                self.commitZoomState(self.zoomState)
+            }
+        }
+    }
+
+    private func commitZoomState(_ state: ZoomState) {
+        if state.scale < ZoomTransformMath.snapToIdentityThreshold {
+            applyZoomState(.identity, animated: true)
+            delegate?.widgetView(self, didCommitZoom: .identity)
+        } else {
+            applyZoomState(state, animated: false)
+            delegate?.widgetView(self, didCommitZoom: state)
         }
     }
 
@@ -892,11 +920,7 @@ public final class DesktopWidgetView: NSView {
     }
 
     public override func magnify(with event: NSEvent) {
-        // Handled via hover-scoped local/global .magnify monitors so non-activating desktop panels
-        // receive trackpad pinch gestures reliably even when Finder or another app is frontmost.
-        if localMagnifyMonitor == nil && isHovered {
-            handleMagnifyEvent(event)
-        }
+        handleMagnifyEvent(event)
     }
 
     public override func mouseDown(with event: NSEvent) {
