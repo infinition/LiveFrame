@@ -68,4 +68,35 @@ final class MediaPlaylistTests: XCTestCase {
         let nextCycleFirst = playlist.advance()
         XCTAssertNotEqual(nextCycleFirst?.id, lastID)
     }
+
+    func testLazyIndexPlaylistLargeLibraryWindowAndAntiRepeat() {
+        var lazy = LazyIndexPlaylist(maxCycleWindow: 50)
+        lazy.configure(count: 100_000, shuffled: true)
+        XCTAssertEqual(lazy.count, 100_000)
+
+        var seen: Set<Int> = []
+        if let first = lazy.currentSourceIndex {
+            seen.insert(first)
+        }
+        var last = lazy.currentSourceIndex
+        for _ in 0..<49 {
+            let next = lazy.advance()
+            XCTAssertNotNil(next)
+            seen.insert(next!)
+            last = next
+        }
+        XCTAssertEqual(seen.count, 50)
+
+        // Next cycle must not repeat last element immediately
+        let nextCycleFirst = lazy.advance()
+        XCTAssertNotEqual(nextCycleFirst, last)
+    }
+
+    func testLazyIndexPlaylistSequentialPreservesIndex() {
+        var lazy = LazyIndexPlaylist(maxCycleWindow: 100)
+        lazy.configure(count: 10, shuffled: false, preserveSourceIndex: 4)
+        XCTAssertEqual(lazy.currentSourceIndex, 4)
+        XCTAssertEqual(lazy.advance(), 5)
+        XCTAssertEqual(lazy.retreat(), 4)
+    }
 }

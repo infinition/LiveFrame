@@ -51,6 +51,7 @@ LiveFrame is built with CoreAnimation (`CALayer`) and on-demand `AVFoundation` t
 | :--- | :--- |
 | **Idle video pipeline** | Zero `AVPlayer` instances and zero VideoToolbox decoders kept in memory when not hovering. |
 | **Hover activation delay** | Configurable dwell delay (default `180 ms`) prevents video decoding when briefly moving the cursor across the desktop. |
+| **Lazy PhotoKit access** | Uses `PHFetchResult` lazily with integer index playlists so even 100,000+ photo libraries open in milliseconds without faulting assets into RAM. |
 | **Exact-size thumbnails** | Images are decoded at `widgetSize x backingScaleFactor` rather than full camera resolution, backed by a bounded `32 MB` cache. |
 | **Coalesced timers** | No polling loops. A single rotation timer with generous tolerance (`10%`, up to `60 s`) lets macOS App Nap coalesce wakeups. |
 | **Occlusion and sleep pause** | Automatically pauses rotation and stops playback when covered by other windows, when displays sleep, or when the Mac is locked. |
@@ -138,6 +139,7 @@ LiveFrame repose sur CoreAnimation (`CALayer`) et une allocation video stricteme
 | :--- | :--- |
 | **Pipeline video au repos** | Zero instance `AVPlayer` et zero decodeur VideoToolbox en memoire hors survol. |
 | **Delai de declenchement au survol** | Delai reglable (`180 ms` par defaut) evitant tout decodage video lors d'un simple passage du curseur. |
+| **Acces PhotoKit paresseux** | Utilise `PHFetchResult` a la demande par indices afin qu'une phototheque de 100 000+ photos s'ouvre en quelques millisecondes sans charger les objets en RAM. |
 | **Miniatures a la taille exacte** | Decodage a `tailleWidget x echelleRetina` au lieu de la photo pleine definition, avec cache borne a `32 Mo`. |
 | **Timers coalesces** | Aucune boucle de sondage. Un seul timer de rotation avec tolerance (`10%`, jusqu'a `60 s`) compatible App Nap. |
 | **Pause sur masquage et veille** | Pause automatique de la rotation et arret video si le widget est recouvert par une fenetre, ecran en veille ou verrouille. |

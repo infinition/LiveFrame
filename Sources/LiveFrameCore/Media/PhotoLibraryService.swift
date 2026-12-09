@@ -11,6 +11,40 @@ public struct SendableAVAsset: @unchecked Sendable {
     }
 }
 
+/// Lazy wrapper around PHFetchResult<PHAsset> that faults only the individual assets actually requested,
+/// keeping memory and CPU flat even on 100,000+ item Apple Photos libraries.
+public final class SendableFetchResult: @unchecked Sendable {
+    public let fetchResult: PHFetchResult<PHAsset>
+
+    public init(_ fetchResult: PHFetchResult<PHAsset>) {
+        self.fetchResult = fetchResult
+    }
+
+    public var count: Int {
+        fetchResult.count
+    }
+
+    public func item(at index: Int) -> MediaItem? {
+        guard index >= 0, index < fetchResult.count else { return nil }
+        let asset = fetchResult.object(at: index)
+        let kind: MediaKind
+        if asset.mediaType == .video {
+            kind = .video
+        } else if asset.mediaSubtypes.contains(.photoLive) {
+            kind = .livePhoto
+        } else {
+            kind = .photo
+        }
+        return MediaItem(
+            id: asset.localIdentifier,
+            kind: kind,
+            creationDate: asset.creationDate,
+            duration: asset.duration,
+            sourceType: .photosAlbum
+        )
+    }
+}
+
 public final class PhotoLibraryService: NSObject, @unchecked Sendable, PHPhotoLibraryChangeObserver {
     public static let shared = PhotoLibraryService()
 
@@ -87,6 +121,9 @@ public final class PhotoLibraryService: NSObject, @unchecked Sendable, PHPhotoLi
 
         var results: [AlbumSummary] = []
 
+        let countOptions = PHFetchOptions()
+        countOptions.wantsIncrementalChangeDetails = false
+
         // 1. Smart albums of interest
         let smartSubtypes: [PHAssetCollectionSubtype] = [
             .smartAlbumUserLibrary,
@@ -97,7 +134,7 @@ public final class PhotoLibraryService: NSObject, @unchecked Sendable, PHPhotoLi
         for subtype in smartSubtypes {
             let fetched = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: subtype, options: nil)
             fetched.enumerateObjects { collection, _, _ in
-                let count = PHAsset.fetchAssets(in: collection, options: nil).count
+                let count = PHAsset.fetchAssets(in: collection, options: countOptions).count
                 let title = collection.localizedTitle ?? ""
                 if !title.isEmpty {
                     results.append(AlbumSummary(
@@ -114,7 +151,7 @@ public final class PhotoLibraryService: NSObject, @unchecked Sendable, PHPhotoLi
         let userAlbums = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumRegular, options: nil)
         var userList: [AlbumSummary] = []
         userAlbums.enumerateObjects { collection, _, _ in
-            let count = PHAsset.fetchAssets(in: collection, options: nil).count
+            let count = PHAsset.fetchAssets(in: collection, options: countOptions).count
             let title = collection.localizedTitle ?? ""
             if !title.isEmpty {
                 userList.append(AlbumSummary(
@@ -132,7 +169,7 @@ public final class PhotoLibraryService: NSObject, @unchecked Sendable, PHPhotoLi
         let sharedAlbums = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumCloudShared, options: nil)
         var sharedList: [AlbumSummary] = []
         sharedAlbums.enumerateObjects { collection, _, _ in
-            let count = PHAsset.fetchAssets(in: collection, options: nil).count
+            let count = PHAsset.fetchAssets(in: collection, options: countOptions).count
             let title = collection.localizedTitle ?? ""
             if !title.isEmpty {
                 sharedList.append(AlbumSummary(
@@ -149,13 +186,18 @@ public final class PhotoLibraryService: NSObject, @unchecked Sendable, PHPhotoLi
         return results
     }
 
-    // MARK: - Media Items
+    // MARK: - Lazy Media Fetch (O(1) Memory)
 
-    public func fetchItems(albumIdentifier: String?, includeVideos: Bool) -> [MediaItem] {
-        guard currentAuthState().canReadPhotos else { return [] }
+    public func fetchAssetResult(
+        albumIdentifier: String?,
+        includeVideos: Bool,
+        order: PlaybackOrder
+    ) -> SendableFetchResult? {
+        guard currentAuthState().canReadPhotos else { return nil }
         registerObserverIfNeeded()
 
         let options = PHFetchOptions()
+        options.wantsIncrementalChangeDetails = false
         if !includeVideos {
             options.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
         } else {
@@ -166,42 +208,24 @@ public final class PhotoLibraryService: NSObject, @unchecked Sendable, PHPhotoLi
             )
         }
 
-        let fetchResult: PHFetchResult<PHAsset>
+        switch order {
+        case .newestFirst:
+            options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        case .oldestFirst:
+            options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
+        case .albumOrder, .shuffle:
+            if albumIdentifier == nil || albumIdentifier == Self.recentsPseudoID {
+                options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+            }
+        }
+
         if let albumID = albumIdentifier, !albumID.isEmpty, albumID != Self.recentsPseudoID {
             let collections = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [albumID], options: nil)
-            if let collection = collections.firstObject {
-                fetchResult = PHAsset.fetchAssets(in: collection, options: options)
-            } else {
-                return []
-            }
+            guard let collection = collections.firstObject else { return nil }
+            return SendableFetchResult(PHAsset.fetchAssets(in: collection, options: options))
         } else {
-            options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-            fetchResult = PHAsset.fetchAssets(with: options)
+            return SendableFetchResult(PHAsset.fetchAssets(with: options))
         }
-
-        var items: [MediaItem] = []
-        items.reserveCapacity(fetchResult.count)
-
-        fetchResult.enumerateObjects { asset, _, _ in
-            let kind: MediaKind
-            if asset.mediaType == .video {
-                kind = .video
-            } else if asset.mediaSubtypes.contains(.photoLive) {
-                kind = .livePhoto
-            } else {
-                kind = .photo
-            }
-
-            items.append(MediaItem(
-                id: asset.localIdentifier,
-                kind: kind,
-                creationDate: asset.creationDate,
-                duration: asset.duration,
-                sourceType: .photosAlbum
-            ))
-        }
-
-        return items
     }
 
     // MARK: - Thumbnail Decoding (Exact Target Size)
@@ -212,7 +236,9 @@ public final class PhotoLibraryService: NSObject, @unchecked Sendable, PHPhotoLi
         contentMode: PHImageContentMode = .aspectFill
     ) async -> CGImage? {
         guard currentAuthState().canReadPhotos else { return nil }
-        let assets = PHAsset.fetchAssets(withLocalIdentifiers: [assetID], options: nil)
+        let fetchOpts = PHFetchOptions()
+        fetchOpts.wantsIncrementalChangeDetails = false
+        let assets = PHAsset.fetchAssets(withLocalIdentifiers: [assetID], options: fetchOpts)
         guard let asset = assets.firstObject else { return nil }
 
         let options = PHImageRequestOptions()

@@ -23,7 +23,9 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
     public let widgetView: DesktopWidgetView
 
     private var appSettings: AppSettings
-    private var playlist = MediaPlaylist()
+    private var folderPlaylist = MediaPlaylist()
+    private var photoFetchResult: SendableFetchResult?
+    private var photoIndexPlaylist = LazyIndexPlaylist()
     private var isHovered: Bool = false
     private var isOccluded: Bool = false
 
@@ -32,6 +34,7 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
     private var imageLoadTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
     private var videoLoadTask: Task<Void, Never>?
+    private var mediaReloadTask: Task<Void, Never>?
 
     private var activePlayer: AVQueuePlayer?
     private var activeLooper: AVPlayerLooper?
@@ -43,7 +46,42 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
     }
 
     public var itemCount: Int {
-        playlist.count
+        switch config.sourceType {
+        case .photosAlbum:
+            return photoIndexPlaylist.count
+        case .localFolder:
+            return folderPlaylist.count
+        }
+    }
+
+    private var currentItem: MediaItem? {
+        switch config.sourceType {
+        case .photosAlbum:
+            guard let idx = photoIndexPlaylist.currentSourceIndex else { return nil }
+            return photoFetchResult?.item(at: idx)
+        case .localFolder:
+            return folderPlaylist.currentItem
+        }
+    }
+
+    private var nextPreviewItem: MediaItem? {
+        switch config.sourceType {
+        case .photosAlbum:
+            guard let idx = photoIndexPlaylist.nextSourceIndex else { return nil }
+            return photoFetchResult?.item(at: idx)
+        case .localFolder:
+            return folderPlaylist.nextPreviewItem
+        }
+    }
+
+    private var previousPreviewItem: MediaItem? {
+        switch config.sourceType {
+        case .photosAlbum:
+            guard let idx = photoIndexPlaylist.previousSourceIndex else { return nil }
+            return photoFetchResult?.item(at: idx)
+        case .localFolder:
+            return folderPlaylist.previousPreviewItem
+        }
     }
 
     public init(config: WidgetConfig, index: Int, appSettings: AppSettings) {
@@ -172,10 +210,10 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
             showCurrentItem(transition: .instant, slideDirection: nil)
         }
 
-        if !newConfig.playLivePhotosOnHover && playlist.currentItem?.kind == .livePhoto {
+        if !newConfig.playLivePhotosOnHover && currentItem?.kind == .livePhoto {
             stopHoverPlayback(animated: true)
         }
-        if !newConfig.playVideosOnHover && playlist.currentItem?.kind == .video {
+        if !newConfig.playVideosOnHover && currentItem?.kind == .video {
             stopHoverPlayback(animated: true)
         }
 
@@ -193,6 +231,7 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
         removeWindowObservers()
         invalidateRotationTimer()
         stopHoverPlayback(animated: false)
+        mediaReloadTask?.cancel()
         imageLoadTask?.cancel()
         prefetchTask?.cancel()
         window.orderOut(nil)
@@ -212,13 +251,14 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
     // MARK: - Media Loading & Playlist
 
     public func reloadMedia(preserveCurrent: Bool) {
-        let previousID = preserveCurrent ? playlist.currentItem?.id : nil
+        mediaReloadTask?.cancel()
 
         switch config.sourceType {
         case .photosAlbum:
             let auth = PhotoLibraryService.shared.currentAuthState()
             guard auth.canReadPhotos else {
-                playlist.update(items: [], order: config.playbackOrder)
+                photoFetchResult = nil
+                photoIndexPlaylist.configure(count: 0, shuffled: false)
                 widgetView.setPlaceholder(.needsPhotosPermission)
                 rescheduleRotationTimer()
                 return
@@ -226,41 +266,63 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
             let albumID = config.albumIdentifier
             let includeVideos = config.includeVideos
             let order = config.playbackOrder
+            let previousSourceIndex = preserveCurrent ? photoIndexPlaylist.currentSourceIndex : nil
 
-            Task.detached(priority: .utility) { [weak self] in
-                let items = PhotoLibraryService.shared.fetchItems(
+            mediaReloadTask = Task.detached(priority: .utility) { [weak self] in
+                let result = PhotoLibraryService.shared.fetchAssetResult(
                     albumIdentifier: albumID,
-                    includeVideos: includeVideos
+                    includeVideos: includeVideos,
+                    order: order
                 )
+                guard !Task.isCancelled else { return }
                 await MainActor.run { [weak self] in
                     guard let self else { return }
-                    self.applyLoadedItems(items, order: order, preserveID: previousID)
+                    self.applyLoadedPhotoResult(result, order: order, preserveSourceIndex: previousSourceIndex)
                 }
             }
 
         case .localFolder:
             guard let path = config.folderPath, !path.isEmpty else {
-                playlist.update(items: [], order: config.playbackOrder)
+                folderPlaylist.update(items: [], order: config.playbackOrder)
                 widgetView.setPlaceholder(.emptySelection)
                 rescheduleRotationTimer()
                 return
             }
             let includeVideos = config.includeVideos
             let order = config.playbackOrder
+            let previousID = preserveCurrent ? folderPlaylist.currentItem?.id : nil
 
-            Task.detached(priority: .utility) { [weak self] in
+            mediaReloadTask = Task.detached(priority: .utility) { [weak self] in
                 let items = FolderMediaService.shared.scanFolder(at: path, includeVideos: includeVideos)
+                guard !Task.isCancelled else { return }
                 await MainActor.run { [weak self] in
                     guard let self else { return }
-                    self.applyLoadedItems(items, order: order, preserveID: previousID)
+                    self.applyLoadedFolderItems(items, order: order, preserveID: previousID)
                 }
             }
         }
     }
 
-    private func applyLoadedItems(_ items: [MediaItem], order: PlaybackOrder, preserveID: String?) {
-        playlist.update(items: items, order: order, preserveCurrentID: preserveID)
-        if playlist.isEmpty {
+    private func applyLoadedPhotoResult(_ result: SendableFetchResult?, order: PlaybackOrder, preserveSourceIndex: Int?) {
+        self.photoFetchResult = result
+        let total = result?.count ?? 0
+        photoIndexPlaylist.configure(
+            count: total,
+            shuffled: (order == .shuffle),
+            preserveSourceIndex: preserveSourceIndex
+        )
+        if total == 0 {
+            widgetView.setPlaceholder(.noMediaFound)
+            rescheduleRotationTimer()
+            return
+        }
+        showCurrentItem(transition: .crossfade, slideDirection: nil)
+        rescheduleRotationTimer()
+    }
+
+    private func applyLoadedFolderItems(_ items: [MediaItem], order: PlaybackOrder, preserveID: String?) {
+        folderPlaylist.update(items: items, order: order, preserveCurrentID: preserveID)
+        if folderPlaylist.isEmpty {
             widgetView.setPlaceholder(.noMediaFound)
             rescheduleRotationTimer()
             return
@@ -270,9 +332,14 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
     }
 
     public func advancePhoto(viaSwipe: Bool = false) {
-        guard playlist.count > 1 else { return }
+        guard itemCount > 1 else { return }
         stopHoverPlayback(animated: false)
-        _ = playlist.advance()
+        switch config.sourceType {
+        case .photosAlbum:
+            _ = photoIndexPlaylist.advance()
+        case .localFolder:
+            _ = folderPlaylist.advance()
+        }
         let style: TransitionStyle = viaSwipe ? .slide : config.transitionStyle
         showCurrentItem(transition: style, slideDirection: .next)
         rescheduleRotationTimer()
@@ -282,9 +349,14 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
     }
 
     public func previousPhoto(viaSwipe: Bool = false) {
-        guard playlist.count > 1 else { return }
+        guard itemCount > 1 else { return }
         stopHoverPlayback(animated: false)
-        _ = playlist.retreat()
+        switch config.sourceType {
+        case .photosAlbum:
+            _ = photoIndexPlaylist.retreat()
+        case .localFolder:
+            _ = folderPlaylist.retreat()
+        }
         let style: TransitionStyle = viaSwipe ? .slide : config.transitionStyle
         showCurrentItem(transition: style, slideDirection: .previous)
         rescheduleRotationTimer()
@@ -300,10 +372,10 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
     }
 
     private func showCurrentItem(transition: TransitionStyle, slideDirection: SwipeDirection?) {
-        guard let item = playlist.currentItem else { return }
+        guard let item = currentItem else { return }
         let pixelSize = targetPixelSize()
         let cacheKey = ThumbnailCache.makeKey(itemID: item.id, pixelSize: pixelSize)
-        let hasMultiple = playlist.count > 1
+        let hasMultiple = itemCount > 1
 
         if let cached = ThumbnailCache.shared.image(forKey: cacheKey) {
             widgetView.displayImage(
@@ -323,11 +395,11 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
             let image = await Self.loadImage(for: item, pixelSize: pixelSize, fillMode: fillMode)
             guard !Task.isCancelled, let self, let image else { return }
             ThumbnailCache.shared.insert(image, forKey: cacheKey)
-            guard self.playlist.currentItem?.id == item.id else { return }
+            guard self.currentItem?.id == item.id else { return }
             self.widgetView.displayImage(
                 image,
                 item: item,
-                hasMultipleItems: self.playlist.count > 1,
+                hasMultipleItems: self.itemCount > 1,
                 transition: transition,
                 slideDirection: slideDirection
             )
@@ -339,7 +411,7 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
     /// so 2-finger swiping is instantaneous without bloating memory.
     private func prefetchNeighbors() {
         prefetchTask?.cancel()
-        let neighbors = [playlist.nextPreviewItem, playlist.previousPreviewItem].compactMap { $0 }
+        let neighbors = [nextPreviewItem, previousPreviewItem].compactMap { $0 }
         guard !neighbors.isEmpty else { return }
         let pixelSize = targetPixelSize()
         let fillMode = config.fillMode
@@ -382,7 +454,7 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
         invalidateRotationTimer()
 
         guard config.isVisible,
-              playlist.count > 1,
+              itemCount > 1,
               let interval = config.effectiveRotationInterval,
               !isHovered,
               !PowerMonitor.shared.isSuspended else {
@@ -418,7 +490,7 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
     }
 
     private func shouldPlayCurrentItemOnHover() -> Bool {
-        guard let item = playlist.currentItem,
+        guard let item = currentItem,
               config.isVisible,
               !isOccluded,
               canPlayHoverVideoUnderCurrentPowerPolicy() else {
@@ -438,7 +510,7 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
         hoverDwellTask?.cancel()
         videoLoadTask?.cancel()
 
-        guard shouldPlayCurrentItemOnHover(), let item = playlist.currentItem else { return }
+        guard shouldPlayCurrentItemOnHover(), let item = currentItem else { return }
 
         let delayNs = UInt64(max(0, config.hoverActivationDelayMs)) * 1_000_000
         hoverDwellTask = Task { [weak self] in
@@ -446,7 +518,7 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
                 try? await Task.sleep(nanoseconds: delayNs)
             }
             guard !Task.isCancelled, let self, self.isHovered else { return }
-            guard self.playlist.currentItem?.id == item.id, self.shouldPlayCurrentItemOnHover() else { return }
+            guard self.currentItem?.id == item.id, self.shouldPlayCurrentItemOnHover() else { return }
             self.startHoverPlayback(for: item)
         }
     }
@@ -460,7 +532,7 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
             guard let wrapped = await PhotoLibraryService.shared.loadPlayableAsset(for: item) else {
                 return
             }
-            guard !Task.isCancelled, let self, self.isHovered, self.playlist.currentItem?.id == item.id else {
+            guard !Task.isCancelled, let self, self.isHovered, self.currentItem?.id == item.id else {
                 return
             }
 
@@ -556,7 +628,7 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
         let l10n = L10n.shared
         let menu = NSMenu()
 
-        if playlist.count > 1 {
+        if itemCount > 1 {
             let nextItem = NSMenuItem(title: l10n.t("context.next_photo"), action: #selector(ctxNext), keyEquivalent: "")
             nextItem.target = self
             menu.addItem(nextItem)
@@ -590,7 +662,7 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
         lockItem.state = config.isPositionLocked ? .on : .off
         menu.addItem(lockItem)
 
-        if let current = playlist.currentItem {
+        if let current = currentItem {
             if current.sourceType == .localFolder, let url = current.fileURL {
                 let revealItem = NSMenuItem(title: l10n.t("context.reveal_media"), action: #selector(ctxRevealInFinder(_:)), keyEquivalent: "")
                 revealItem.target = self

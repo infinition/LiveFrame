@@ -23,6 +23,7 @@ public final class AppCoordinator: ObservableObject, WidgetControllerDelegate {
     private var menuBar: MenuBarController?
     private var settingsWindow: NSWindow?
     private var photoObserverID: UUID?
+    private var photoChangeDebounceTask: Task<Void, Never>?
     private var cancellables: Set<AnyCancellable> = []
 
     public enum SettingsTab: Hashable {
@@ -121,7 +122,6 @@ public final class AppCoordinator: ObservableObject, WidgetControllerDelegate {
 
         // Observe Photos library changes
         if photosAuthState.canReadPhotos {
-            refreshAlbums()
             installPhotoObserver()
         }
 
@@ -147,6 +147,7 @@ public final class AppCoordinator: ObservableObject, WidgetControllerDelegate {
     }
 
     public func shutdown() {
+        photoChangeDebounceTask?.cancel()
         if let id = photoObserverID {
             PhotoLibraryService.shared.removeChangeObserver(id)
         }
@@ -200,9 +201,18 @@ public final class AppCoordinator: ObservableObject, WidgetControllerDelegate {
         photoObserverID = PhotoLibraryService.shared.addChangeObserver { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.refreshAlbums()
-                for ctrl in self.controllers.values where ctrl.config.sourceType == .photosAlbum {
-                    ctrl.reloadMedia(preserveCurrent: true)
+                // Coalesce frequent background iCloud Photos / photoanalysisd change ticks
+                // so LiveFrame stays completely quiet and battery-friendly.
+                self.photoChangeDebounceTask?.cancel()
+                self.photoChangeDebounceTask = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 15_000_000_000)
+                    guard !Task.isCancelled, let self else { return }
+                    if self.settingsWindow?.isVisible == true {
+                        self.refreshAlbums()
+                    }
+                    for ctrl in self.controllers.values where ctrl.config.sourceType == .photosAlbum {
+                        ctrl.reloadMedia(preserveCurrent: true)
+                    }
                 }
             }
         }
