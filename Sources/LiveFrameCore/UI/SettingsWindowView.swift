@@ -93,6 +93,7 @@ public struct SettingsWindowView: View {
         case .medium: return "rectangle.fill"
         case .large: return "square.grid.2x2.fill"
         case .extraLarge: return "rectangle.grid.2x2.fill"
+        case .custom: return "arrow.up.left.and.arrow.down.right"
         }
     }
 }
@@ -149,40 +150,102 @@ private struct WidgetEditorView: View {
 
     private var sizeSection: some View {
         SettingsCard(title: l10n.t("settings.widget.section.size"), systemImage: "aspectratio") {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 10)], spacing: 10) {
-                ForEach(WidgetSize.allCases) { sz in
-                    let isSelected = (widget.size == sz)
-                    Button {
-                        var updated = widget
-                        updated.size = sz
-                        coordinator.updateWidget(updated)
-                    } label: {
-                        VStack(spacing: 8) {
-                            sizePreviewShape(sz, selected: isSelected)
-                                .frame(height: 46)
-                            Text(l10n.t(sz.localizationKey))
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.primary)
-                            Text(l10n.t("size.dimensions", [
-                                "width": "\(Int(sz.dimensions.width))",
-                                "height": "\(Int(sz.dimensions.height))"
-                            ]))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 12) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 102), spacing: 8)], spacing: 8) {
+                    ForEach(WidgetSize.allCases) { sz in
+                        let isSelected = (widget.size == sz)
+                        Button {
+                            var updated = widget
+                            if sz == .custom && updated.size != .custom {
+                                let current = updated.baseDimensions
+                                updated.customWidth = Double(current.width)
+                                updated.customHeight = Double(current.height)
+                            }
+                            updated.size = sz
+                            coordinator.updateWidget(updated)
+                        } label: {
+                            VStack(spacing: 6) {
+                                sizePreviewShape(sz, selected: isSelected)
+                                    .frame(height: 44)
+                                Text(l10n.t(sz.localizationKey))
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                if sz == .custom {
+                                    Text(l10n.t("size.custom_subtitle"))
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                } else {
+                                    Text(l10n.t("size.dimensions", [
+                                        "width": "\(Int(sz.dimensions.width))",
+                                        "height": "\(Int(sz.dimensions.height))"
+                                    ]))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .padding(.horizontal, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(isSelected ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.06))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(isSelected ? Color.accentColor : Color.secondary.opacity(0.2), lineWidth: isSelected ? 1.5 : 1)
+                            )
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .padding(.horizontal, 8)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(isSelected ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.06))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(isSelected ? Color.accentColor : Color.secondary.opacity(0.2), lineWidth: isSelected ? 1.5 : 1)
-                        )
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
+                }
+
+                if widget.size == .custom {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 16) {
+                            HStack(spacing: 6) {
+                                Text(l10n.t("size.width"))
+                                    .font(.callout)
+                                Slider(
+                                    value: binding(\.customWidth),
+                                    in: Double(WidgetConfig.minCustomDimension)...Double(WidgetConfig.maxCustomDimension),
+                                    step: 10
+                                )
+                                Text("\(Int(widget.customWidth.rounded())) pt")
+                                    .monospacedDigit()
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 48, alignment: .trailing)
+                            }
+                            HStack(spacing: 6) {
+                                Text(l10n.t("size.height"))
+                                    .font(.callout)
+                                Slider(
+                                    value: binding(\.customHeight),
+                                    in: Double(WidgetConfig.minCustomDimension)...Double(WidgetConfig.maxCustomDimension),
+                                    step: 10
+                                )
+                                Text("\(Int(widget.customHeight.rounded())) pt")
+                                    .monospacedDigit()
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 48, alignment: .trailing)
+                            }
+                        }
+                        Text(l10n.t("size.custom_hint"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.secondary.opacity(0.06)))
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Toggle(l10n.t("size.adapt_to_image"), isOn: binding(\.adaptToImageAspectRatio))
+                    Text(l10n.t("size.adapt_to_image_hint"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
         }
@@ -193,13 +256,22 @@ private struct WidgetEditorView: View {
         let fill = selected ? Color.accentColor : Color.secondary.opacity(0.45)
         switch sz {
         case .small:
-            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(fill).frame(width: 28, height: 28)
+            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(fill).frame(width: 26, height: 26)
         case .medium:
-            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(fill).frame(width: 58, height: 28)
+            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(fill).frame(width: 54, height: 26)
         case .large:
-            RoundedRectangle(cornerRadius: 7, style: .continuous).fill(fill).frame(width: 44, height: 44)
+            RoundedRectangle(cornerRadius: 7, style: .continuous).fill(fill).frame(width: 42, height: 42)
         case .extraLarge:
-            RoundedRectangle(cornerRadius: 7, style: .continuous).fill(fill).frame(width: 84, height: 42)
+            RoundedRectangle(cornerRadius: 7, style: .continuous).fill(fill).frame(width: 78, height: 39)
+        case .custom:
+            ZStack {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(fill, style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
+                    .frame(width: 44, height: 36)
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(fill)
+            }
         }
     }
 
@@ -416,17 +488,56 @@ private struct WidgetEditorView: View {
                 }
 
                 if widget.rotationPreset == .custom {
-                    HStack {
-                        Text(l10n.t("settings.slideshow.custom_minutes"))
-                        Spacer()
-                        Stepper(
-                            value: binding(\.customIntervalMinutes),
-                            in: 1...1440
-                        ) {
-                            Text(l10n.plural("count.minutes", count: widget.customIntervalMinutes))
-                                .monospacedDigit()
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(l10n.t("settings.slideshow.custom_minutes"))
+                            Spacer()
+                            Stepper(
+                                value: binding(\.customIntervalMinutes),
+                                in: 1...1440
+                            ) {
+                                Text(l10n.plural("count.minutes", count: widget.customIntervalMinutes))
+                                    .monospacedDigit()
+                            }
+                            .frame(width: 170, alignment: .trailing)
                         }
-                        .frame(width: 170, alignment: .trailing)
+                        Slider(
+                            value: Binding(
+                                get: { Double(min(widget.customIntervalMinutes, 240)) },
+                                set: { val in
+                                    var updated = widget
+                                    updated.customIntervalMinutes = max(1, Int(val.rounded()))
+                                    coordinator.updateWidget(updated)
+                                }
+                            ),
+                            in: 1...240,
+                            step: 1
+                        )
+                    }
+                } else {
+                    let stops = RotationIntervalPreset.sliderStops
+                    let currentStopIdx = stops.firstIndex(of: widget.rotationPreset) ?? (stops.count - 1)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Slider(
+                            value: Binding(
+                                get: { Double(currentStopIdx) },
+                                set: { val in
+                                    let idx = min(max(Int(val.rounded()), 0), stops.count - 1)
+                                    var updated = widget
+                                    updated.rotationPreset = stops[idx]
+                                    coordinator.updateWidget(updated)
+                                }
+                            ),
+                            in: 0...Double(stops.count - 1),
+                            step: 1
+                        )
+                        HStack {
+                            Text(l10n.t("interval.10s"))
+                            Spacer()
+                            Text(l10n.t("interval.manual"))
+                        }
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                     }
                 }
 

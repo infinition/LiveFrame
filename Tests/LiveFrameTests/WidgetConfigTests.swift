@@ -16,6 +16,12 @@ final class WidgetConfigTests: XCTestCase {
         var cfg = WidgetConfig(rotationPreset: .manual)
         XCTAssertNil(cfg.effectiveRotationInterval)
 
+        cfg.rotationPreset = .tenSeconds
+        XCTAssertEqual(cfg.effectiveRotationInterval, 10)
+
+        cfg.rotationPreset = .thirtySeconds
+        XCTAssertEqual(cfg.effectiveRotationInterval, 30)
+
         cfg.rotationPreset = .fifteenMinutes
         XCTAssertEqual(cfg.effectiveRotationInterval, 900)
 
@@ -26,6 +32,29 @@ final class WidgetConfigTests: XCTestCase {
         // Clamping lower bound
         cfg.customIntervalMinutes = 0
         XCTAssertEqual(cfg.effectiveRotationInterval, 60)
+
+        XCTAssertEqual(RotationIntervalPreset.sliderStops.first, .tenSeconds)
+        XCTAssertEqual(RotationIntervalPreset.sliderStops.last, .manual)
+    }
+
+    func testAdaptiveAspectRatioAndCustomSizeClamping() {
+        var cfg = WidgetConfig(size: .medium, adaptToImageAspectRatio: false)
+        XCTAssertEqual(cfg.resolvedDimensions(forImagePixelSize: CGSize(width: 1000, height: 2000)), CGSize(width: 364, height: 170))
+
+        // Adaptive portrait photo preserves visual area while becoming vertical
+        cfg.adaptToImageAspectRatio = true
+        let portrait = cfg.resolvedDimensions(forImagePixelSize: CGSize(width: 3000, height: 4000))
+        XCTAssertLessThan(portrait.width, portrait.height)
+        XCTAssertEqual(portrait.width / portrait.height, 0.75, accuracy: 0.03)
+
+        // Adaptive landscape photo becomes horizontal
+        let landscape = cfg.resolvedDimensions(forImagePixelSize: CGSize(width: 4000, height: 3000))
+        XCTAssertGreaterThan(landscape.width, landscape.height)
+        XCTAssertEqual(landscape.width / landscape.height, 4.0 / 3.0, accuracy: 0.03)
+
+        // Custom size clamping
+        let customTiny = WidgetConfig(size: .custom, customWidth: 40, customHeight: 5000)
+        XCTAssertEqual(customTiny.baseDimensions, CGSize(width: 120, height: 1200))
     }
 
     func testSettingsCodableRoundTrip() throws {

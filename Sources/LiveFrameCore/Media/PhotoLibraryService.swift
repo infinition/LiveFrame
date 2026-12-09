@@ -40,6 +40,8 @@ public final class SendableFetchResult: @unchecked Sendable {
             kind: kind,
             creationDate: asset.creationDate,
             duration: asset.duration,
+            pixelWidth: asset.pixelWidth,
+            pixelHeight: asset.pixelHeight,
             sourceType: .photosAlbum
         )
     }
@@ -283,7 +285,9 @@ public final class PhotoLibraryService: NSObject, @unchecked Sendable, PHPhotoLi
         }
 
         guard currentAuthState().canReadPhotos else { return nil }
-        let assets = PHAsset.fetchAssets(withLocalIdentifiers: [item.id], options: nil)
+        let fetchOpts = PHFetchOptions()
+        fetchOpts.wantsIncrementalChangeDetails = false
+        let assets = PHAsset.fetchAssets(withLocalIdentifiers: [item.id], options: fetchOpts)
         guard let asset = assets.firstObject else { return nil }
 
         switch item.kind {

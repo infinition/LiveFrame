@@ -76,8 +76,13 @@ public final class MenuBarController: NSObject {
         let addMenu = NSMenuItem(title: l10n.t("menu.add_widget"), action: nil, keyEquivalent: "")
         let addSub = NSMenu()
         for sz in WidgetSize.allCases {
-            let dims = sz.dimensions
-            let label = "\(l10n.t(sz.localizationKey)) (\(Int(dims.width))x\(Int(dims.height)))"
+            let label: String
+            if sz == .custom {
+                label = "\(l10n.t(sz.localizationKey)) (\(l10n.t("size.custom_subtitle")))"
+            } else {
+                let dims = sz.dimensions
+                label = "\(l10n.t(sz.localizationKey)) (\(Int(dims.width))x\(Int(dims.height)))"
+            }
             let szItem = NSMenuItem(title: label, action: #selector(handleAddWidget(_:)), keyEquivalent: "")
             szItem.target = self
             szItem.representedObject = sz.rawValue

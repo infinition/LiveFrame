@@ -38,16 +38,39 @@ public final class DesktopWidgetWindow: NSPanel {
     public override var canBecomeKey: Bool { false }
     public override var canBecomeMain: Bool { false }
 
-    public func applyWidgetSize(_ size: WidgetSize, keepTopLeft: Bool = true) {
-        let newSize = size.dimensions
+    public func applyFrameSize(_ newSize: CGSize, anchorCenter: Bool = false, animated: Bool = false) {
         let oldFrame = self.frame
         var newOrigin = oldFrame.origin
-        if keepTopLeft {
+        if anchorCenter {
+            newOrigin.x = oldFrame.midX - newSize.width / 2.0
+            newOrigin.y = oldFrame.midY - newSize.height / 2.0
+        } else {
             newOrigin.y = oldFrame.maxY - newSize.height
         }
         let clampedOrigin = Self.clampOrigin(newOrigin, size: newSize, screen: self.screen ?? NSScreen.main)
-        self.setFrame(NSRect(origin: clampedOrigin, size: newSize), display: true, animate: false)
-        self.invalidateShadow()
+        let targetFrame = NSRect(origin: clampedOrigin, size: newSize)
+        if abs(oldFrame.width - targetFrame.width) < 0.5 && abs(oldFrame.height - targetFrame.height) < 0.5
+            && abs(oldFrame.origin.x - targetFrame.origin.x) < 0.5 && abs(oldFrame.origin.y - targetFrame.origin.y) < 0.5 {
+            return
+        }
+        if animated {
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.24
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                self.animator().setFrame(targetFrame, display: true)
+            }, completionHandler: { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.invalidateShadow()
+                }
+            })
+        } else {
+            self.setFrame(targetFrame, display: true, animate: false)
+            self.invalidateShadow()
+        }
+    }
+
+    public func applyWidgetSize(_ size: WidgetSize, keepTopLeft: Bool = true) {
+        applyFrameSize(size.dimensions, anchorCenter: !keepTopLeft, animated: false)
     }
 
     public static func clampOrigin(_ origin: NSPoint, size: NSSize, screen: NSScreen?) -> NSPoint {

@@ -18,6 +18,7 @@ public protocol DesktopWidgetViewDelegate: AnyObject {
     func widgetViewDidRequestNext(_ view: DesktopWidgetView)
     func widgetViewDidRequestPrevious(_ view: DesktopWidgetView)
     func widgetView(_ view: DesktopWidgetView, didFinishDragTo origin: NSPoint)
+    func widgetView(_ view: DesktopWidgetView, didFinishResizeTo frame: NSRect)
     func widgetViewDidClickPlaceholder(_ view: DesktopWidgetView)
     func widgetViewBuildContextMenu(_ view: DesktopWidgetView) -> NSMenu
 }
@@ -39,10 +40,22 @@ public final class DesktopWidgetView: NSView {
     private var swipeDetector = SwipeDetector()
     private var trackingArea: NSTrackingArea?
 
-    // Drag tracking
+    private struct ResizeEdges: OptionSet {
+        let rawValue: Int
+        static let left = ResizeEdges(rawValue: 1 << 0)
+        static let right = ResizeEdges(rawValue: 1 << 1)
+        static let top = ResizeEdges(rawValue: 1 << 2)
+        static let bottom = ResizeEdges(rawValue: 1 << 3)
+    }
+
+    // Drag & manual resize tracking
     private var dragStartMouseLocation: NSPoint?
-    private var dragStartWindowOrigin: NSPoint?
+    private var dragStartWindowFrame: NSRect?
+    private var activeResizeEdges: ResizeEdges = []
     private var didDrag: Bool = false
+
+    // Subtle bottom-right corner resize grip (shown on hover when in Custom resizable mode)
+    private let resizeGripView = NSImageView()
 
     // CoreAnimation layers
     private let cardLayer = CALayer()
@@ -197,6 +210,19 @@ public final class DesktopWidgetView: NSView {
         configureNavButton(nextButton, symbolName: "chevron.right", action: #selector(handleNextClick))
         addSubview(prevButton)
         addSubview(nextButton)
+
+        // Subtle corner resize grip for Custom resizable mode
+        resizeGripView.image = NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold))
+        resizeGripView.contentTintColor = NSColor.white.withAlphaComponent(0.9)
+        resizeGripView.wantsLayer = true
+        resizeGripView.layer?.cornerRadius = 9
+        resizeGripView.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.42).cgColor
+        resizeGripView.translatesAutoresizingMaskIntoConstraints = false
+        resizeGripView.alphaValue = 0
+        resizeGripView.isHidden = true
+        addSubview(resizeGripView)
+
         NSLayoutConstraint.activate([
             prevButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             prevButton.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -206,7 +232,12 @@ public final class DesktopWidgetView: NSView {
             nextButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             nextButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             nextButton.widthAnchor.constraint(equalToConstant: 26),
-            nextButton.heightAnchor.constraint(equalToConstant: 26)
+            nextButton.heightAnchor.constraint(equalToConstant: 26),
+
+            resizeGripView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            resizeGripView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            resizeGripView.widthAnchor.constraint(equalToConstant: 20),
+            resizeGripView.heightAnchor.constraint(equalToConstant: 20)
         ])
 
         // Placeholder overlay (when empty or waiting for Photos authorization)
@@ -300,7 +331,7 @@ public final class DesktopWidgetView: NSView {
         }
         let area = NSTrackingArea(
             rect: bounds,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
@@ -427,26 +458,41 @@ public final class DesktopWidgetView: NSView {
 
         let playerLayer = AVPlayerLayer(player: player)
         playerLayer.frame = videoContainerLayer.bounds
+        playerLayer.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
         playerLayer.videoGravity = (config.fillMode == .fill) ? .resizeAspectFill : .resizeAspect
-        playerLayer.opacity = 0
+        // Start at 0.01 instead of 0.0 so WindowServer does not cull rendering before isReadyForDisplay fires
+        playerLayer.opacity = 0.01
         videoContainerLayer.addSublayer(playerLayer)
         let token = UUID()
         self.activePlayerToken = token
         self.activePlayerLayer = playerLayer
         self.isVideoPlaying = true
 
-        // Fade in cleanly only when the first decoded video frame is ready (zero black flash)
+        // Fade in cleanly as soon as the first decoded video frame is ready (zero black flash)
         readyForDisplayObservation = playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
             guard layer.isReadyForDisplay else { return }
             Task { @MainActor [weak self] in
-                guard let self, self.activePlayerToken == token, let activeLayer = self.activePlayerLayer else { return }
-                CATransaction.begin()
-                CATransaction.setAnimationDuration(0.18)
-                activeLayer.opacity = 1.0
-                CATransaction.commit()
-                self.updateOverlaysVisibility(animated: true)
+                self?.revealActivePlayerLayer(token: token)
             }
         }
+
+        // Safety fallback in case KVO is coalesced while frames are already decoding
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard let self, self.activePlayerToken == token else { return }
+            if self.activePlayerLayer?.opacity ?? 1.0 < 0.99 {
+                self.revealActivePlayerLayer(token: token)
+            }
+        }
+    }
+
+    private func revealActivePlayerLayer(token: UUID) {
+        guard self.activePlayerToken == token, let activeLayer = self.activePlayerLayer else { return }
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.18)
+        activeLayer.opacity = 1.0
+        CATransaction.commit()
+        self.updateOverlaysVisibility(animated: true)
     }
 
     public func detachVideoPlayer(animated: Bool) {
@@ -538,8 +584,9 @@ public final class DesktopWidgetView: NSView {
             }
         }
 
-        // Hover arrows
+        // Hover arrows & manual resize grip
         let showArrows = hasMedia && hasMultipleItems && config.showHoverArrows && isHovered
+        let showResizeGrip = (config.size == .custom) && !config.isPositionLocked && isHovered
 
         // Highlight badge subtly while actively playing Live Photo / video
         badgeIcon.contentTintColor = isVideoPlaying ? NSColor.systemYellow : NSColor.white
@@ -556,6 +603,9 @@ public final class DesktopWidgetView: NSView {
 
             self.nextButton.isHidden = !showArrows && self.nextButton.alphaValue == 0
             self.nextButton.alphaValue = showArrows ? 0.92 : 0.0
+
+            self.resizeGripView.isHidden = !showResizeGrip && self.resizeGripView.alphaValue == 0
+            self.resizeGripView.alphaValue = showResizeGrip ? 0.88 : 0.0
         }
 
         if animated {
@@ -564,6 +614,9 @@ public final class DesktopWidgetView: NSView {
             if showArrows {
                 prevButton.isHidden = false
                 nextButton.isHidden = false
+            }
+            if showResizeGrip {
+                resizeGripView.isHidden = false
             }
             NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.18
@@ -577,6 +630,9 @@ public final class DesktopWidgetView: NSView {
                         self.prevButton.isHidden = true
                         self.nextButton.isHidden = true
                     }
+                    if !showResizeGrip {
+                        self.resizeGripView.isHidden = true
+                    }
                 }
             })
         } else {
@@ -588,6 +644,8 @@ public final class DesktopWidgetView: NSView {
             prevButton.alphaValue = showArrows ? 0.92 : 0.0
             nextButton.isHidden = !showArrows
             nextButton.alphaValue = showArrows ? 0.92 : 0.0
+            resizeGripView.isHidden = !showResizeGrip
+            resizeGripView.alphaValue = showResizeGrip ? 0.88 : 0.0
         }
     }
 
@@ -631,10 +689,58 @@ public final class DesktopWidgetView: NSView {
         delegate?.widgetView(self, hoverChanged: true)
     }
 
+    private var canManuallyResize: Bool {
+        config.size == .custom && !config.isPositionLocked
+    }
+
+    private func hitTestResizeEdges(at localPoint: NSPoint) -> ResizeEdges {
+        guard canManuallyResize else { return [] }
+        let edgeMargin: CGFloat = 14.0
+        let cornerMargin: CGFloat = 24.0
+        var edges: ResizeEdges = []
+
+        if localPoint.x <= edgeMargin { edges.insert(.left) }
+        else if localPoint.x >= bounds.width - edgeMargin { edges.insert(.right) }
+
+        if localPoint.y <= edgeMargin { edges.insert(.bottom) }
+        else if localPoint.y >= bounds.height - edgeMargin { edges.insert(.top) }
+
+        // Generous bottom-right corner grab area matching the grip icon
+        if localPoint.x >= bounds.width - cornerMargin && localPoint.y <= cornerMargin {
+            edges.insert(.right)
+            edges.insert(.bottom)
+        }
+        return edges
+    }
+
+    private func updateCursor(for edges: ResizeEdges) {
+        if edges.isEmpty {
+            NSCursor.arrow.set()
+            return
+        }
+        let horizontal = edges.contains(.left) || edges.contains(.right)
+        let vertical = edges.contains(.top) || edges.contains(.bottom)
+        if horizontal && vertical {
+            NSCursor.crosshair.set()
+        } else if horizontal {
+            NSCursor.resizeLeftRight.set()
+        } else {
+            NSCursor.resizeUpDown.set()
+        }
+    }
+
+    public override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        guard canManuallyResize else { return }
+        let local = convert(event.locationInWindow, from: nil)
+        updateCursor(for: hitTestResizeEdges(at: local))
+    }
+
     public override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         guard isHovered else { return }
         isHovered = false
+        NSCursor.arrow.set()
         swipeDetector.reset()
         updateTintAppearance(animated: true)
         updateOverlaysVisibility(animated: true)
@@ -654,14 +760,16 @@ public final class DesktopWidgetView: NSView {
 
     public override func mouseDown(with event: NSEvent) {
         dragStartMouseLocation = NSEvent.mouseLocation
-        dragStartWindowOrigin = window?.frame.origin
+        dragStartWindowFrame = window?.frame
+        let local = convert(event.locationInWindow, from: nil)
+        activeResizeEdges = hitTestResizeEdges(at: local)
         didDrag = false
     }
 
     public override func mouseDragged(with event: NSEvent) {
         guard !config.isPositionLocked,
               let startMouse = dragStartMouseLocation,
-              let startOrigin = dragStartWindowOrigin,
+              let startFrame = dragStartWindowFrame,
               let win = window else {
             return
         }
@@ -672,18 +780,64 @@ public final class DesktopWidgetView: NSView {
             return
         }
         didDrag = true
-        let proposed = NSPoint(x: startOrigin.x + dx, y: startOrigin.y + dy)
+
+        if !activeResizeEdges.isEmpty {
+            let minDim = WidgetConfig.minCustomDimension
+            let maxDim = WidgetConfig.maxCustomDimension
+            var newFrame = startFrame
+
+            if activeResizeEdges.contains(.right) {
+                newFrame.size.width = min(max(startFrame.width + dx, minDim), maxDim)
+            } else if activeResizeEdges.contains(.left) {
+                let targetW = min(max(startFrame.width - dx, minDim), maxDim)
+                newFrame.origin.x = startFrame.maxX - targetW
+                newFrame.size.width = targetW
+            }
+
+            if activeResizeEdges.contains(.top) {
+                newFrame.size.height = min(max(startFrame.height + dy, minDim), maxDim)
+            } else if activeResizeEdges.contains(.bottom) {
+                let targetH = min(max(startFrame.height - dy, minDim), maxDim)
+                newFrame.origin.y = startFrame.maxY - targetH
+                newFrame.size.height = targetH
+            }
+
+            let clampedOrigin = DesktopWidgetWindow.clampOrigin(
+                newFrame.origin,
+                size: newFrame.size,
+                screen: win.screen ?? NSScreen.main
+            )
+            newFrame.origin = clampedOrigin
+            win.setFrame(newFrame, display: true, animate: false)
+            win.invalidateShadow()
+            return
+        }
+
+        let proposed = NSPoint(x: startFrame.origin.x + dx, y: startFrame.origin.y + dy)
         let clamped = DesktopWidgetWindow.clampOrigin(proposed, size: win.frame.size, screen: win.screen ?? NSScreen.main)
         win.setFrameOrigin(clamped)
     }
 
     public override func mouseUp(with event: NSEvent) {
+        let wasResizing = !activeResizeEdges.isEmpty
         defer {
             dragStartMouseLocation = nil
-            dragStartWindowOrigin = nil
+            dragStartWindowFrame = nil
+            activeResizeEdges = []
+            NSCursor.arrow.set()
         }
 
         if didDrag, let win = window {
+            if wasResizing {
+                var rounded = win.frame
+                rounded.size.width = rounded.size.width.rounded()
+                rounded.size.height = rounded.size.height.rounded()
+                win.setFrame(rounded, display: true, animate: false)
+                win.invalidateShadow()
+                delegate?.widgetView(self, didFinishResizeTo: rounded)
+                return
+            }
+
             let finalOrigin: NSPoint
             if config.snapToGrid {
                 finalOrigin = DesktopWidgetWindow.snappedOrigin(

@@ -6,10 +6,11 @@ public enum WidgetSize: String, Codable, CaseIterable, Sendable, Identifiable {
     case medium
     case large
     case extraLarge
+    case custom
 
     public var id: String { rawValue }
 
-    /// Exact Apple macOS desktop WidgetKit dimensions in points.
+    /// Exact Apple macOS desktop WidgetKit dimensions in points (with default for custom).
     public var dimensions: CGSize {
         switch self {
         case .small:
@@ -20,6 +21,8 @@ public enum WidgetSize: String, Codable, CaseIterable, Sendable, Identifiable {
             return CGSize(width: 364, height: 376)
         case .extraLarge:
             return CGSize(width: 752, height: 376)
+        case .custom:
+            return CGSize(width: 320, height: 320)
         }
     }
 
@@ -33,6 +36,7 @@ public enum WidgetSize: String, Codable, CaseIterable, Sendable, Identifiable {
         case .medium: return "size.medium"
         case .large: return "size.large"
         case .extraLarge: return "size.extra_large"
+        case .custom: return "size.custom"
         }
     }
 }
@@ -44,6 +48,8 @@ public enum MediaSourceType: String, Codable, CaseIterable, Sendable {
 
 public enum RotationIntervalPreset: String, Codable, CaseIterable, Sendable, Identifiable {
     case manual
+    case tenSeconds
+    case thirtySeconds
     case oneMinute
     case fiveMinutes
     case fifteenMinutes
@@ -57,9 +63,27 @@ public enum RotationIntervalPreset: String, Codable, CaseIterable, Sendable, Ide
 
     public var id: String { rawValue }
 
+    /// Ordered stops for the interactive interval slider.
+    public static let sliderStops: [RotationIntervalPreset] = [
+        .tenSeconds,
+        .thirtySeconds,
+        .oneMinute,
+        .fiveMinutes,
+        .fifteenMinutes,
+        .thirtyMinutes,
+        .oneHour,
+        .threeHours,
+        .sixHours,
+        .twelveHours,
+        .twentyFourHours,
+        .manual
+    ]
+
     public var seconds: TimeInterval? {
         switch self {
         case .manual: return nil
+        case .tenSeconds: return 10
+        case .thirtySeconds: return 30
         case .oneMinute: return 60
         case .fiveMinutes: return 300
         case .fifteenMinutes: return 900
@@ -76,6 +100,8 @@ public enum RotationIntervalPreset: String, Codable, CaseIterable, Sendable, Ide
     public var localizationKey: String {
         switch self {
         case .manual: return "interval.manual"
+        case .tenSeconds: return "interval.10s"
+        case .thirtySeconds: return "interval.30s"
         case .oneMinute: return "interval.1m"
         case .fiveMinutes: return "interval.5m"
         case .fifteenMinutes: return "interval.15m"
@@ -189,6 +215,9 @@ public struct WidgetConfig: Codable, Equatable, Identifiable, Sendable {
     public var name: String
     public var isVisible: Bool
     public var size: WidgetSize
+    public var customWidth: Double
+    public var customHeight: Double
+    public var adaptToImageAspectRatio: Bool
     public var position: WidgetPosition?
 
     // Media source
@@ -231,6 +260,9 @@ public struct WidgetConfig: Codable, Equatable, Identifiable, Sendable {
         name: String = "Widget 1",
         isVisible: Bool = true,
         size: WidgetSize = .medium,
+        customWidth: Double = 320,
+        customHeight: Double = 320,
+        adaptToImageAspectRatio: Bool = false,
         position: WidgetPosition? = nil,
         sourceType: MediaSourceType = .photosAlbum,
         albumIdentifier: String? = nil,
@@ -260,6 +292,9 @@ public struct WidgetConfig: Codable, Equatable, Identifiable, Sendable {
         self.name = name
         self.isVisible = isVisible
         self.size = size
+        self.customWidth = customWidth
+        self.customHeight = customHeight
+        self.adaptToImageAspectRatio = adaptToImageAspectRatio
         self.position = position
         self.sourceType = sourceType
         self.albumIdentifier = albumIdentifier
@@ -284,6 +319,95 @@ public struct WidgetConfig: Codable, Equatable, Identifiable, Sendable {
         self.dateOverlayVisibility = dateOverlayVisibility
         self.isPositionLocked = isPositionLocked
         self.snapToGrid = snapToGrid
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        isVisible = try c.decode(Bool.self, forKey: .isVisible)
+        size = try c.decode(WidgetSize.self, forKey: .size)
+        customWidth = try c.decodeIfPresent(Double.self, forKey: .customWidth) ?? 320
+        customHeight = try c.decodeIfPresent(Double.self, forKey: .customHeight) ?? 320
+        adaptToImageAspectRatio = try c.decodeIfPresent(Bool.self, forKey: .adaptToImageAspectRatio) ?? false
+        position = try c.decodeIfPresent(WidgetPosition.self, forKey: .position)
+        sourceType = try c.decode(MediaSourceType.self, forKey: .sourceType)
+        albumIdentifier = try c.decodeIfPresent(String.self, forKey: .albumIdentifier)
+        albumTitle = try c.decodeIfPresent(String.self, forKey: .albumTitle)
+        folderPath = try c.decodeIfPresent(String.self, forKey: .folderPath)
+        playLivePhotosOnHover = try c.decode(Bool.self, forKey: .playLivePhotosOnHover)
+        includeVideos = try c.decode(Bool.self, forKey: .includeVideos)
+        playVideosOnHover = try c.decode(Bool.self, forKey: .playVideosOnHover)
+        loopVideosOnHover = try c.decode(Bool.self, forKey: .loopVideosOnHover)
+        playAudioOnHover = try c.decode(Bool.self, forKey: .playAudioOnHover)
+        hoverActivationDelayMs = try c.decode(Int.self, forKey: .hoverActivationDelayMs)
+        enableTwoFingerSwipe = try c.decode(Bool.self, forKey: .enableTwoFingerSwipe)
+        invertSwipeDirection = try c.decode(Bool.self, forKey: .invertSwipeDirection)
+        showHoverArrows = try c.decode(Bool.self, forKey: .showHoverArrows)
+        rotationPreset = try c.decode(RotationIntervalPreset.self, forKey: .rotationPreset)
+        customIntervalMinutes = try c.decode(Int.self, forKey: .customIntervalMinutes)
+        playbackOrder = try c.decode(PlaybackOrder.self, forKey: .playbackOrder)
+        transitionStyle = try c.decode(TransitionStyle.self, forKey: .transitionStyle)
+        fillMode = try c.decode(ContentFillMode.self, forKey: .fillMode)
+        desktopTintMode = try c.decode(DesktopTintMode.self, forKey: .desktopTintMode)
+        badgeVisibility = try c.decode(OverlayVisibility.self, forKey: .badgeVisibility)
+        dateOverlayVisibility = try c.decode(OverlayVisibility.self, forKey: .dateOverlayVisibility)
+        isPositionLocked = try c.decode(Bool.self, forKey: .isPositionLocked)
+        snapToGrid = try c.decode(Bool.self, forKey: .snapToGrid)
+    }
+
+    public static let minCustomDimension: CGFloat = 120
+    public static let maxCustomDimension: CGFloat = 1200
+
+    /// Base frame size in points from preset or custom dimensions.
+    public var baseDimensions: CGSize {
+        if size == .custom {
+            let w = min(max(CGFloat(customWidth), Self.minCustomDimension), Self.maxCustomDimension)
+            let h = min(max(CGFloat(customHeight), Self.minCustomDimension), Self.maxCustomDimension)
+            return CGSize(width: w.rounded(), height: h.rounded())
+        }
+        return size.dimensions
+    }
+
+    /// Computes the target widget size in points, optionally adapting to the displayed image's aspect ratio
+    /// while preserving the visual area of `baseDimensions`.
+    public func resolvedDimensions(forImagePixelSize imageSize: CGSize?) -> CGSize {
+        let base = baseDimensions
+        guard adaptToImageAspectRatio,
+              let img = imageSize,
+              img.width > 0,
+              img.height > 0 else {
+            return base
+        }
+
+        let rawRatio = img.width / img.height
+        let ratio = min(max(rawRatio, 0.45), 2.2)
+        let area = base.width * base.height
+
+        var w = sqrt(area * ratio)
+        var h = sqrt(area / ratio)
+
+        let maxDim: CGFloat = max(900, max(base.width, base.height))
+        let minDim: CGFloat = Self.minCustomDimension
+
+        if w > maxDim {
+            w = maxDim
+            h = w / ratio
+        }
+        if h > maxDim {
+            h = maxDim
+            w = h * ratio
+        }
+        if w < minDim {
+            w = minDim
+            h = min(maxDim, w / ratio)
+        }
+        if h < minDim {
+            h = minDim
+            w = min(maxDim, h * ratio)
+        }
+
+        return CGSize(width: w.rounded(), height: h.rounded())
     }
 
     /// Effective auto-rotation interval in seconds, or nil if manual-only.

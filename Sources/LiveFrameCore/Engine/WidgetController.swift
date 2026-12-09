@@ -88,7 +88,7 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
         self.config = config
         self.appSettings = appSettings
 
-        let size = config.size.dimensions
+        let size = config.baseDimensions
         let origin: NSPoint
         if let saved = config.position {
             origin = DesktopWidgetWindow.clampOrigin(saved.cgPoint, size: size, screen: NSScreen.main)
@@ -181,8 +181,14 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
         let oldConfig = self.config
         self.config = newConfig
 
-        if oldConfig.size != newConfig.size {
-            window.applyWidgetSize(newConfig.size, keepTopLeft: true)
+        let frameLayoutChanged = oldConfig.size != newConfig.size
+            || oldConfig.customWidth != newConfig.customWidth
+            || oldConfig.customHeight != newConfig.customHeight
+            || oldConfig.adaptToImageAspectRatio != newConfig.adaptToImageAspectRatio
+
+        if frameLayoutChanged {
+            let targetSize = newConfig.resolvedDimensions(forImagePixelSize: currentItem?.pixelSize)
+            window.applyFrameSize(targetSize, anchorCenter: newConfig.adaptToImageAspectRatio, animated: false)
             self.config.position = WidgetPosition(x: window.frame.origin.x, y: window.frame.origin.y)
         }
 
@@ -199,7 +205,7 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
             || oldConfig.includeVideos != newConfig.includeVideos
             || oldConfig.playbackOrder != newConfig.playbackOrder
 
-        let sizeChanged = oldConfig.size != newConfig.size || oldConfig.fillMode != newConfig.fillMode
+        let sizeChanged = frameLayoutChanged || oldConfig.fillMode != newConfig.fillMode
 
         if sourceChanged {
             stopHoverPlayback(animated: false)
@@ -365,19 +371,36 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
         }
     }
 
-    private func targetPixelSize() -> CGSize {
+    private func targetPixelSize(for item: MediaItem? = nil) -> CGSize {
         let scale = window.backingScaleFactor
-        let dims = config.size.dimensions
+        let dims = config.resolvedDimensions(forImagePixelSize: item?.pixelSize)
         return CGSize(width: dims.width * scale, height: dims.height * scale)
+    }
+
+    private func adaptWindowFrameIfNeeded(forImagePixelSize imageSize: CGSize?, animated: Bool) {
+        guard config.adaptToImageAspectRatio else { return }
+        let target = config.resolvedDimensions(forImagePixelSize: imageSize)
+        window.applyFrameSize(target, anchorCenter: true, animated: animated)
     }
 
     private func showCurrentItem(transition: TransitionStyle, slideDirection: SwipeDirection?) {
         guard let item = currentItem else { return }
-        let pixelSize = targetPixelSize()
+
+        if let knownSize = item.pixelSize {
+            adaptWindowFrameIfNeeded(forImagePixelSize: knownSize, animated: transition != .instant)
+        }
+
+        let pixelSize = targetPixelSize(for: item)
         let cacheKey = ThumbnailCache.makeKey(itemID: item.id, pixelSize: pixelSize)
         let hasMultiple = itemCount > 1
 
         if let cached = ThumbnailCache.shared.image(forKey: cacheKey) {
+            if item.pixelSize == nil {
+                adaptWindowFrameIfNeeded(
+                    forImagePixelSize: CGSize(width: cached.width, height: cached.height),
+                    animated: transition != .instant
+                )
+            }
             widgetView.displayImage(
                 cached,
                 item: item,
@@ -396,6 +419,12 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
             guard !Task.isCancelled, let self, let image else { return }
             ThumbnailCache.shared.insert(image, forKey: cacheKey)
             guard self.currentItem?.id == item.id else { return }
+            if item.pixelSize == nil {
+                self.adaptWindowFrameIfNeeded(
+                    forImagePixelSize: CGSize(width: image.width, height: image.height),
+                    animated: transition != .instant
+                )
+            }
             self.widgetView.displayImage(
                 image,
                 item: item,
@@ -413,12 +442,15 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
         prefetchTask?.cancel()
         let neighbors = [nextPreviewItem, previousPreviewItem].compactMap { $0 }
         guard !neighbors.isEmpty else { return }
-        let pixelSize = targetPixelSize()
         let fillMode = config.fillMode
+        let scale = window.backingScaleFactor
+        let snapshotConfig = config
 
         prefetchTask = Task.detached(priority: .background) {
             for item in neighbors {
                 if Task.isCancelled { return }
+                let dims = snapshotConfig.resolvedDimensions(forImagePixelSize: item.pixelSize)
+                let pixelSize = CGSize(width: dims.width * scale, height: dims.height * scale)
                 let key = ThumbnailCache.makeKey(itemID: item.id, pixelSize: pixelSize)
                 if ThumbnailCache.shared.image(forKey: key) != nil { continue }
                 if let img = await Self.loadImage(for: item, pixelSize: pixelSize, fillMode: fillMode) {
@@ -484,7 +516,6 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
 
     private func canPlayHoverVideoUnderCurrentPowerPolicy() -> Bool {
         if PowerMonitor.shared.isSuspended { return false }
-        if appSettings.respectLowPowerMode && PowerMonitor.shared.isLowPowerMode { return false }
         if appSettings.disableHoverVideoOnBattery && PowerMonitor.shared.isOnBatteryPower { return false }
         return true
     }
@@ -616,6 +647,15 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
         delegate?.widgetController(self, didUpdateConfig: config)
     }
 
+    public func widgetView(_ view: DesktopWidgetView, didFinishResizeTo frame: NSRect) {
+        config.size = .custom
+        config.customWidth = Double(frame.width.rounded())
+        config.customHeight = Double(frame.height.rounded())
+        config.position = WidgetPosition(x: frame.origin.x, y: frame.origin.y)
+        delegate?.widgetController(self, didUpdateConfig: config)
+        showCurrentItem(transition: .instant, slideDirection: nil)
+    }
+
     public func widgetViewDidClickPlaceholder(_ view: DesktopWidgetView) {
         if config.sourceType == .photosAlbum && !PhotoLibraryService.shared.currentAuthState().canReadPhotos {
             delegate?.widgetControllerDidRequestPhotosPermission(self)
@@ -640,7 +680,7 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
             menu.addItem(.separator())
         }
 
-        // Size submenu (matches macOS Desktop Widget UX)
+        // Size submenu (matches macOS Desktop Widget UX + Custom Resizable + Adapt to Photo Format)
         let sizeMenuItem = NSMenuItem(title: l10n.t("context.widget_size"), action: nil, keyEquivalent: "")
         let sizeSubmenu = NSMenu()
         for sz in WidgetSize.allCases {
@@ -650,12 +690,23 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
             item.state = (sz == config.size) ? .on : .off
             sizeSubmenu.addItem(item)
         }
+        sizeSubmenu.addItem(.separator())
+        let adaptItem = NSMenuItem(title: l10n.t("context.adapt_to_image"), action: #selector(ctxToggleAdapt), keyEquivalent: "")
+        adaptItem.target = self
+        adaptItem.state = config.adaptToImageAspectRatio ? .on : .off
+        sizeSubmenu.addItem(adaptItem)
+
         sizeMenuItem.submenu = sizeSubmenu
         menu.addItem(sizeMenuItem)
 
         let editItem = NSMenuItem(title: l10n.t("context.edit_widget"), action: #selector(ctxEdit), keyEquivalent: "")
         editItem.target = self
         menu.addItem(editItem)
+
+        let arrowsItem = NSMenuItem(title: l10n.t("context.show_arrows"), action: #selector(ctxToggleArrows), keyEquivalent: "")
+        arrowsItem.target = self
+        arrowsItem.state = config.showHoverArrows ? .on : .off
+        menu.addItem(arrowsItem)
 
         let lockItem = NSMenuItem(title: l10n.t("context.lock_position"), action: #selector(ctxToggleLock), keyEquivalent: "")
         lockItem.target = self
@@ -706,6 +757,20 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
     @objc private func ctxToggleLock() {
         var updated = config
         updated.isPositionLocked.toggle()
+        updateConfig(updated)
+        delegate?.widgetController(self, didUpdateConfig: config)
+    }
+
+    @objc private func ctxToggleAdapt() {
+        var updated = config
+        updated.adaptToImageAspectRatio.toggle()
+        updateConfig(updated)
+        delegate?.widgetController(self, didUpdateConfig: config)
+    }
+
+    @objc private func ctxToggleArrows() {
+        var updated = config
+        updated.showHoverArrows.toggle()
         updateConfig(updated)
         delegate?.widgetController(self, didUpdateConfig: config)
     }
