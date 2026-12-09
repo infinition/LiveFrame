@@ -78,6 +78,8 @@ cat > "$DIST_APP/Contents/Info.plist" <<EOF
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>LiveFrame uses Apple Events to reveal the currently displayed photo directly inside Apple Photos.</string>
     <key>NSPhotoLibraryUsageDescription</key>
     <string>LiveFrame needs read-only access to your Apple Photos library to display your selected album, Live Photos, and videos in desktop widgets.</string>
     <key>NSPrincipalClass</key>

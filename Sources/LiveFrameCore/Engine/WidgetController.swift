@@ -699,6 +699,23 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
         sizeMenuItem.submenu = sizeSubmenu
         menu.addItem(sizeMenuItem)
 
+        // Rotation interval submenu right on the widget context menu
+        let intervalMenuItem = NSMenuItem(title: l10n.t("context.rotation_interval"), action: nil, keyEquivalent: "")
+        let intervalSubmenu = NSMenu()
+        for preset in RotationIntervalPreset.allCases where preset != .custom {
+            let item = NSMenuItem(
+                title: l10n.t(preset.localizationKey),
+                action: #selector(ctxSelectInterval(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = preset.rawValue
+            item.state = (preset == config.rotationPreset) ? .on : .off
+            intervalSubmenu.addItem(item)
+        }
+        intervalMenuItem.submenu = intervalSubmenu
+        menu.addItem(intervalMenuItem)
+
         let editItem = NSMenuItem(title: l10n.t("context.edit_widget"), action: #selector(ctxEdit), keyEquivalent: "")
         editItem.target = self
         menu.addItem(editItem)
@@ -720,8 +737,9 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
                 revealItem.representedObject = url
                 menu.addItem(revealItem)
             } else if current.sourceType == .photosAlbum {
-                let photosItem = NSMenuItem(title: l10n.t("context.open_in_photos"), action: #selector(ctxOpenInPhotos), keyEquivalent: "")
+                let photosItem = NSMenuItem(title: l10n.t("context.open_in_photos"), action: #selector(ctxOpenInPhotos(_:)), keyEquivalent: "")
                 photosItem.target = self
+                photosItem.representedObject = current.id
                 menu.addItem(photosItem)
             }
         }
@@ -746,6 +764,15 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
         guard let raw = sender.representedObject as? String, let sz = WidgetSize(rawValue: raw) else { return }
         var updated = config
         updated.size = sz
+        updateConfig(updated)
+        delegate?.widgetController(self, didUpdateConfig: config)
+    }
+
+    @objc private func ctxSelectInterval(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let preset = RotationIntervalPreset(rawValue: raw) else { return }
+        var updated = config
+        updated.rotationPreset = preset
         updateConfig(updated)
         delegate?.widgetController(self, didUpdateConfig: config)
     }
@@ -780,8 +807,9 @@ public final class WidgetController: NSObject, DesktopWidgetViewDelegate {
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
-    @objc private func ctxOpenInPhotos() {
-        PhotoLibraryService.shared.openPhotosApp()
+    @objc private func ctxOpenInPhotos(_ sender: NSMenuItem) {
+        let assetID = sender.representedObject as? String
+        PhotoLibraryService.shared.openInPhotos(assetID: assetID)
     }
 
     @objc private func ctxAddWidget() {

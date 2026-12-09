@@ -363,6 +363,41 @@ public final class PhotoLibraryService: NSObject, @unchecked Sendable, PHPhotoLi
         }
     }
 
+    public func openInPhotos(assetID: String?) {
+        guard let assetID, !assetID.isEmpty else {
+            openPhotosApp()
+            return
+        }
+
+        // Keep only safe characters expected in PHAsset localIdentifier (UUID/L0/001)
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-/_"))
+        let sanitized = assetID.unicodeScalars.filter { allowed.contains($0) }
+        let safeID = String(String.UnicodeScalarView(sanitized))
+
+        guard !safeID.isEmpty else {
+            openPhotosApp()
+            return
+        }
+
+        let source = """
+        tell application id "com.apple.Photos"
+            activate
+            spotlight media item id "\(safeID)"
+        end tell
+        """
+
+        Task.detached(priority: .userInitiated) {
+            var errorInfo: NSDictionary?
+            let script = NSAppleScript(source: source)
+            script?.executeAndReturnError(&errorInfo)
+            if errorInfo != nil {
+                await MainActor.run {
+                    self.openPhotosApp()
+                }
+            }
+        }
+    }
+
     public func openPhotosApp() {
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Photos") {
             NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())

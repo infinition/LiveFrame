@@ -30,6 +30,7 @@
   "context.next_photo": "Photo suivante",
   "context.previous_photo": "Photo précédente",
   "context.widget_size": "Taille du widget",
+  "context.rotation_interval": "Fréquence de changement",
   "context.adapt_to_image": "Adapter au format de la photo",
   "context.show_arrows": "Afficher les flèches de navigation",
   "context.edit_widget": "Modifier le widget...",
